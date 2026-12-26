@@ -1,11 +1,13 @@
 import { isAdjacent, wireUsable } from '../logic/conduction';
 import { getFootprint } from '../library/footprints';
+import { holePos, isHole } from '../logic/boardLayout';
 import { holeKey, inBoard, localToTop, nextRot } from '../logic/geometry';
 import { checkGroupPlacement, checkPlacement } from '../logic/placement';
 import { eraseOverlap } from '../logic/wireEdit';
-import { DEFAULT_WIRE_COLORS, makePart, newId } from '../model/project';
+import { itemLabel } from '../library/summary';
+import { DEFAULT_WIRE_COLORS, makePart, newId, sameItem } from '../model/project';
 import type { Store, Tool } from '../model/store';
-import type { Hole, Part, Placement, Side, Wire, WireKind } from '../model/types';
+import type { HandItem, Hole, Part, Placement, Side, Wire, WireKind } from '../model/types';
 
 export const TOOL_LABELS: Record<Tool, string> = {
   select: '選択・移動',
@@ -20,12 +22,13 @@ export function setTool(store: Store, tool: Tool): void {
 }
 
 /** 手元の部品を 1 つ作って配置する */
-export function placePart(store: Store, footprint: string, pl: Placement): boolean {
-  if (!getFootprint(footprint)) return false;
-  const part = makePart(store.project.parts, footprint);
+export function placePart(store: Store, item: HandItem, pl: Placement): boolean {
+  const def = getFootprint(item.footprint);
+  if (!def) return false;
+  const part = { ...makePart(store.project.parts, item.footprint, item.params, item.value), handId: item.id };
   const r = checkPlacement(store.project, part, pl);
   if (!r.ok) {
-    store.setMessage(r.errors[0].replace(part.ref, getFootprint(footprint)!.name), 'error');
+    store.setMessage(r.errors[0].replace(part.ref, def.name), 'error');
     return false;
   }
   part.placement = pl;
@@ -39,18 +42,38 @@ export function placePart(store: Store, footprint: string, pl: Placement): boole
   return true;
 }
 
-export function startPlacing(store: Store, footprint: string): void {
-  store.setUi({ placing: { footprint, rot: 0, side: null, hole: null }, tool: 'select', draft: null });
-  store.setMessage(`${getFootprint(footprint)?.name ?? ''} を置く穴をクリックしてください（続けて何個でも置けます。R で回転、Esc か基板の外をクリックで終了）`);
+export function startPlacing(store: Store, item: HandItem): void {
+  store.setUi({ placing: { item, rot: 0, side: null, hole: null }, tool: 'select', draft: null });
+  store.setMessage(`${itemLabel(item)} を置く穴をクリックしてください（続けて何個でも置けます。R で回転、Esc か基板の外をクリックで終了）`);
 }
 
-/** 手元と棚の間で部品の種類を移す */
-export function toggleHand(store: Store, footprint: string): void {
-  const inHand = store.project.hand.includes(footprint);
+/** 手元に置く。まったく同じものがすでにあれば増やさない */
+export function addToHand(store: Store, item: HandItem): boolean {
+  if (store.project.hand.some((h) => sameItem(h, item))) {
+    store.setMessage(`${itemLabel(item)} は、もう手元にあります`);
+    return false;
+  }
   store.update((p) => {
-    p.hand = inHand ? p.hand.filter((id) => id !== footprint) : [...p.hand, footprint];
+    p.hand.push(item);
   });
-  if (inHand && store.ui.placing?.footprint === footprint) store.setUi({ placing: null });
+  store.setMessage(`${itemLabel(item)} を手元に置きました`);
+  return true;
+}
+
+export function updateHand(store: Store, item: HandItem): void {
+  store.update((p) => {
+    p.hand = p.hand.map((h) => (h.id === item.id ? item : h));
+  });
+  if (store.ui.placing?.item.id === item.id) store.setUi({ placing: { ...store.ui.placing, item } });
+}
+
+/** 手元から棚に戻す（配置済みの部品は残る） */
+export function removeFromHand(store: Store, id: string): void {
+  store.update((p) => {
+    p.hand = p.hand.filter((h) => h.id !== id);
+  });
+  if (store.ui.placing?.item.id === id) store.setUi({ placing: null });
+  store.setMessage('棚に戻しました（「元に戻す」で手元に戻せます）');
 }
 
 /** ピンヘッダ等の長さ（ピン数）と原点を変える */
@@ -156,6 +179,10 @@ export function wireClick(store: Store, side: Side, hole: Hole, orthogonal: bool
   if (!kind) return;
   const b = store.project.board;
   if (!inBoard(b, hole[0], hole[1])) return;
+  if (!isHole(b, hole[0], hole[1])) {
+    store.setMessage('この位置には穴がありません', 'error');
+    return;
+  }
   const usable = wireUsable({ kind, side }, b.type);
   if (usable) {
     store.setMessage(usable, 'error');
@@ -173,13 +200,18 @@ export function wireClick(store: Store, side: Side, hole: Hole, orthogonal: bool
   }
   const last = d.points[d.points.length - 1];
   if (kind === 'bridge') {
-    if (isAdjacent(last, hole)) addWire(store, kind, side, [last, hole]);
+    const [p, q] = [holePos(b, ...last), holePos(b, ...hole)];
+    if (isAdjacent(last, hole) && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1.3) addWire(store, kind, side, [last, hole]);
     else store.setUi({ draft: { ...d, points: [hole], cursor: hole } }, 'view');
     return;
   }
   const end = constrain(last, hole, orthogonal);
   if (end[0] === last[0] && end[1] === last[1]) return;
   if (!inBoard(b, end[0], end[1])) return;
+  if (!isHole(b, end[0], end[1])) {
+    store.setMessage('この位置には穴がありません', 'error');
+    return;
+  }
   addWire(store, kind, side, [last, end]);
 }
 

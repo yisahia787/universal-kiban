@@ -1,7 +1,9 @@
-import { defaultParams, generateFootprint, getFootprint, type BodyShape, type FpGeometry } from '../library/footprints';
+import { completeParams, generateFootprint, getFootprint, type BodyShape, type FpGeometry, type Rect } from '../library/footprints';
 import type { Analysis } from '../logic/analysis';
 import type { Board, Hole, Part, Placement, Project, Side, Wire } from '../model/types';
 import { parseResistance, resistorBands } from '../logic/colorCode';
+import { isHole, isOffset, partShift, viewPos, viewRect } from '../logic/boardLayout';
+import { trackPoints } from '../logic/contact';
 import { colLabel, localToTop, partGeometry, viewX } from '../logic/geometry';
 
 export const esc = (s: string): string =>
@@ -9,14 +11,64 @@ export const esc = (s: string): string =>
 
 const f = (n: number): string => (Math.round(n * 1000) / 1000).toString();
 
-export const marginP = (b: Board): number => b.marginMm / b.pitchMm;
-export const marginYP = (b: Board): number => (b.marginYMm ?? b.marginMm) / b.pitchMm;
-
-/** すべての穴の位置に半径 r の円を描く 1 本のパス */
-function holesPath(b: Board, r: number): string {
+/** 穴の位置に半径 r の円を描く 1 本のパス。offsetOnly なら格子からずれた穴だけ */
+function holesPath(b: Board, side: Side, r: number, offsetOnly: boolean): string {
   let d = '';
-  for (let y = 0; y < b.rows; y++) for (let x = 0; x < b.cols; x++) d += `M${f(x - r)} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+  const at = (x: number, y: number) => {
+    const [vx, vy] = viewPos(b, side, x, y);
+    d += `M${f(vx - r)} ${f(vy)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+  };
+  if (offsetOnly) for (const o of b.offsets ?? []) at(o.x, o.y);
+  else for (let y = 0; y < b.rows; y++) for (let x = 0; x < b.cols; x++) if (isHole(b, x, y)) at(x, y);
   return d;
+}
+
+/** 格子どおりの穴があるマスをつないだ領域（穴の模様で塗る範囲） */
+function gridCells(b: Board, side: Side): string {
+  if (!b.missing?.length && !b.offsets?.length) return `M-0.5 -0.5h${b.cols}v${b.rows}h${-b.cols}z`;
+  let d = '';
+  for (let y = 0; y < b.rows; y++) {
+    for (let x = 0; x < b.cols; x++) {
+      const from = x;
+      while (x < b.cols && isHole(b, x, y) && !isOffset(b, x, y)) x++;
+      if (x > from) d += `M${side === 'top' ? from - 0.5 : b.cols - x - 0.5} ${y - 0.5}h${x - from}v1h${from - x}z`;
+    }
+  }
+  return d;
+}
+
+function outlineSvg(b: Board, side: Side): string {
+  if (!b.outlineMm) {
+    const r = viewRect(b, side);
+    return `<rect class="board board-${side}" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" rx="0.3"/>`;
+  }
+  const p = b.outlineMm.map(([x, y]) => `${f(viewX(b, side, (x - b.marginMm) / b.pitchMm))} ${f((y - (b.marginYMm ?? b.marginMm)) / b.pitchMm)}`);
+  return `<path class="board board-${side}" d="M${p.join('L')}Z"/>`;
+}
+
+/** 基板に最初からある銅箔。反対の面のものは薄く描く */
+function tracksSvg(b: Board, side: Side): string {
+  let s = '';
+  for (const back of [true, false]) {
+    for (const t of b.tracks ?? []) {
+      if ((t.side !== side) !== back) continue;
+      const pts = trackPoints(b, t).map(([x, y]) => `${f(viewX(b, side, x))},${f(y)}`);
+      if (pts.length > 1) s += `<polyline class="track${back ? ' track-back' : ''}" points="${pts.join(' ')}" stroke-width="${t.w ?? 0.2}"/>`;
+    }
+  }
+  return s;
+}
+
+/** 端子の名前（読めるよう、裏面でも反転させない） */
+function terminalsSvg(b: Board, side: Side): string {
+  let s = '';
+  for (const t of b.terminals ?? []) {
+    if (t.labelDy === undefined) continue;
+    const [vx, vy] = viewPos(b, side, t.x, t.y);
+    const size = Math.min(0.4, 0.95 / (t.name.length * 0.62));
+    s += `<text x="${f(vx)}" y="${f(vy + t.labelDy + size * 0.36)}" font-size="${f(size)}">${esc(t.name)}</text>`;
+  }
+  return s ? `<g class="terminal-label">${s}</g>` : '';
 }
 
 /**
@@ -25,8 +77,9 @@ function holesPath(b: Board, r: number): string {
  * null なら輪郭で描く（画像・印刷用。模様は印刷や PDF でぼやけるため）。
  */
 export function renderBoard(b: Board, side: Side, uid: string | null, coords: boolean): string {
-  const m = marginP(b);
-  const my = marginYP(b);
+  const m = b.marginMm / b.pitchMm;
+  const my = (b.marginYMm ?? b.marginMm) / b.pitchMm;
+  const rect = viewRect(b, side);
   const hasLand = side === 'bottom' || b.type === 'double';
   const rings: [string, number][] = [hasLand ? ['land', 0.34] : ['hole-ring', 0.17], ['hole', 0.15]];
   let s = '';
@@ -34,27 +87,27 @@ export function renderBoard(b: Board, side: Side, uid: string | null, coords: bo
     const pat = rings.map(([c, r]) => `<circle cx="0.5" cy="0.5" r="${r}" class="${c}"/>`).join('');
     s += `<defs><pattern id="hp-${uid}" x="-0.5" y="-0.5" width="1" height="1" patternUnits="userSpaceOnUse">${pat}</pattern></defs>`;
   }
-  s += `<rect class="board board-${side}" x="${f(-m)}" y="${f(-my)}" width="${f(b.cols - 1 + 2 * m)}" height="${f(b.rows - 1 + 2 * my)}" rx="0.3"/>`;
-  s +=
-    uid !== null
-      ? `<rect x="-0.5" y="-0.5" width="${b.cols}" height="${b.rows}" fill="url(#hp-${uid})"/>`
-      : rings.map(([c, r]) => `<path class="${c}" d="${holesPath(b, r)}"/>`).join('');
+  s += outlineSvg(b, side) + tracksSvg(b, side);
+  const circles = (offsetOnly: boolean) => rings.map(([c, r]) => `<path class="${c}" d="${holesPath(b, side, r, offsetOnly)}"/>`).join('');
+  if (uid === null) s += circles(false);
+  else s += `<path d="${gridCells(b, side)}" fill="url(#hp-${uid})"/>${b.offsets?.length ? circles(true) : ''}`;
+  s += terminalsSvg(b, side);
   for (const mh of b.mountingHoles ?? []) {
     const cx = mh.xMm / b.pitchMm - m;
     const vx = side === 'top' ? cx : b.cols - 1 - cx;
     s += `<circle class="mounting-hole" cx="${f(vx)}" cy="${f(mh.yMm / b.pitchMm - my)}" r="${f(mh.dMm / 2 / b.pitchMm)}"/>`;
   }
   for (const [x, y] of b.disabledHoles) {
-    const vx = viewX(b, side, x);
-    s += `<g class="disabled-hole"><path d="M${f(vx - 0.3)} ${f(y - 0.3)}L${f(vx + 0.3)} ${f(y + 0.3)}M${f(vx + 0.3)} ${f(y - 0.3)}L${f(vx - 0.3)} ${f(y + 0.3)}"/></g>`;
+    const [vx, vy] = viewPos(b, side, x, y);
+    s += `<g class="disabled-hole"><path d="M${f(vx - 0.3)} ${f(vy - 0.3)}L${f(vx + 0.3)} ${f(vy + 0.3)}M${f(vx + 0.3)} ${f(vy - 0.3)}L${f(vx - 0.3)} ${f(vy + 0.3)}"/></g>`;
   }
   if (coords) {
     s += '<g class="coord-label">';
-    for (let x = 0; x < b.cols; x++) s += `<text x="${viewX(b, side, x)}" y="${f(-my - 0.45)}">${colLabel(x)}</text>`;
-    for (let y = 0; y < b.rows; y++) s += `<text x="${f(-m - 0.6)}" y="${f(y + 0.17)}" text-anchor="end">${y + 1}</text>`;
+    for (let x = 0; x < b.cols; x++) s += `<text x="${viewX(b, side, x)}" y="${f(rect.y0 - 0.45)}">${colLabel(x)}</text>`;
+    for (let y = 0; y < b.rows; y++) s += `<text x="${f(rect.x0 - 0.6)}" y="${f(y + 0.17)}" text-anchor="end">${y + 1}</text>`;
     s += '</g>';
   }
-  s += `<text class="side-label" x="${f(b.cols - 1 + m)}" y="${f(b.rows - 1 + my + 0.9)}" text-anchor="end">${side === 'top' ? '部品面（表）から見た図' : 'はんだ面（裏）から見た図・左右反転'}</text>`;
+  s += `<text class="side-label" x="${f(rect.x1)}" y="${f(rect.y1 + 0.9)}" text-anchor="end">${side === 'top' ? '部品面（表）から見た図' : 'はんだ面（裏）から見た図・左右反転'}</text>`;
   return s;
 }
 
@@ -65,12 +118,15 @@ export function partTransform(b: Board, pl: Placement, viewSide: Side): string {
   return `translate(${vx} ${pl.y})${mirror} rotate(${pl.rot})`;
 }
 
+const rectAttrs = (r: Rect): string => `x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}"`;
+
 function shapeSvg(shape: BodyShape, footprint: string): string {
+  const fill = 'fill' in shape && shape.fill ? ` style="fill:${esc(shape.fill)}"` : '';
   const cls = `body body-${footprint}`;
   switch (shape.type) {
     case 'rect': {
       const r = shape.rect;
-      let s = `<rect class="${cls}" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" rx="0.08"/>`;
+      let s = `<rect class="${cls}" ${rectAttrs(r)} rx="0.08"${fill}/>`;
       if (shape.notch) {
         const cx = (r.x0 + r.x1) / 2;
         s += `<path class="notch" d="M${f(cx - 0.3)} ${f(r.y0)} A0.3 0.3 0 0 0 ${f(cx + 0.3)} ${f(r.y0)}"/>`;
@@ -79,40 +135,55 @@ function shapeSvg(shape: BodyShape, footprint: string): string {
     }
     case 'axial': {
       const r = shape.rect;
-      let s = `<rect class="${cls}" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" rx="0.3"/>`;
-      if (shape.band) s += `<rect class="band" x="${f(r.x1 - 0.45)}" y="${f(r.y0)}" width="0.22" height="${f(r.y1 - r.y0)}"/>`;
+      const h = r.y1 - r.y0;
+      let s = `<rect class="${cls}" ${rectAttrs(r)} rx="${f(Math.min(0.3, h * 0.35))}"${fill}/>`;
+      if (shape.band) {
+        const w = Math.min(0.3, (r.x1 - r.x0) * 0.13);
+        s += `<rect class="band" x="${f(r.x1 - w * 2)}" y="${f(r.y0)}" width="${f(w)}" height="${f(h)}" style="fill:${esc(shape.band)}"/>`;
+      }
       return s;
     }
     case 'circle': {
-      let s = `<circle class="${cls}" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r)}"/>`;
+      let s = `<circle class="${cls}" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r)}"${fill}/>`;
       if (shape.flat) s += `<line class="flat" x1="${f(shape.cx + shape.r * 0.8)}" y1="${f(-shape.r * 0.6)}" x2="${f(shape.cx + shape.r * 0.8)}" y2="${f(shape.r * 0.6)}"/>`;
       return s;
     }
     case 'to92': {
+      // 円の下側を平らに切った形
       const r = shape.rect;
-      return `<path class="${cls}" d="M${f(r.x0)} ${f(r.y0)} L${f(r.x1)} ${f(r.y0)} L${f(r.x1)} ${f(r.y0 + 0.4)} Q${f((r.x0 + r.x1) / 2)} ${f(r.y1 + 0.5)} ${f(r.x0)} ${f(r.y0 + 0.4)} Z"/>`;
+      const cx = (r.x0 + r.x1) / 2;
+      const rad = -r.y0;
+      const half = Math.sqrt(rad * rad - r.y1 * r.y1);
+      return `<path class="${cls}" d="M${f(cx - half)} ${f(r.y1)} A${f(rad)} ${f(rad)} 0 1 1 ${f(cx + half)} ${f(r.y1)} Z"${fill}/>`;
     }
     case 'to220': {
       const r = shape.rect;
-      return `<rect class="${cls}" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}"/><rect class="tab" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="0.35"/>`;
+      return `<rect class="${cls}" ${rectAttrs(r)}${fill}/><rect class="tab" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="0.35"/>`;
     }
     case 'xh': {
       const r = shape.rect;
       const w = shape.wall;
-      // 外形（実寸）と内側の壁。ロック用の切り欠きはピン中心から 3.4mm 側
-      return `<rect class="${cls}" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" rx="0.04"/>
+      // 外形（実寸）と内側の壁。ロック用の切り欠きは手前（下）側
+      return `<rect class="${cls}" ${rectAttrs(r)} rx="0.04"${fill}/>
         <rect class="xh-inner" x="${f(r.x0 + w)}" y="${f(r.y0 + w)}" width="${f(r.x1 - r.x0 - 2 * w)}" height="${f(r.y1 - r.y0 - 2 * w)}"/>
         <rect class="xh-slot" x="${f(r.x0 + w * 2)}" y="${f(r.y1 - w)}" width="${f(w * 1.6)}" height="${f(w)}"/>
         <rect class="xh-slot" x="${f(r.x1 - w * 3.6)}" y="${f(r.y1 - w)}" width="${f(w * 1.6)}" height="${f(w)}"/>`;
     }
-    case 'outline': {
-      const r = shape.rect;
-      return `<rect class="outline" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" rx="0.15"/>`;
-    }
+    case 'outline':
+      return `<rect class="outline" ${rectAttrs(shape.rect)} rx="0.15"/>`;
     case 'button':
-      return `<circle class="btn-ring" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r * 1.18)}"/><circle class="btn" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r)}"/>`;
-    case 'text':
-      return `<text class="fp-text" x="${f(shape.x)}" y="${f(shape.y)}">${esc(shape.text)}</text>`;
+      return `<circle class="btn-ring" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r * 1.18)}"/><circle class="btn" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r)}"${fill}/>`;
+    case 'lead':
+      return `<line class="lead${shape.gold ? ' gold' : ''}" x1="${f(shape.from[0])}" y1="${f(shape.from[1])}" x2="${f(shape.to[0])}" y2="${f(shape.to[1])}"/>`;
+    case 'mark': {
+      const r = shape.rect;
+      const rx = shape.round ? Math.min(r.x1 - r.x0, r.y1 - r.y0) / 2 : 0.04;
+      return `<rect class="mark" ${rectAttrs(r)} rx="${f(rx)}"${fill}/>`;
+    }
+    case 'text': {
+      const style = [shape.fill && `fill:${shape.fill}`, shape.size && `font-size:${f(shape.size)}px`].filter(Boolean).join(';');
+      return `<text class="fp-text" x="${f(shape.x)}" y="${f(shape.y)}"${style ? ` style="${esc(style)}"` : ''}>${esc(shape.text)}</text>`;
+    }
     case 'multi':
       return shape.shapes.map((sh) => shapeSvg(sh, footprint)).join('');
   }
@@ -146,13 +217,17 @@ export interface PartRenderOpts {
 /** 部品の描画（本体 + ピン）。ラベルは読みやすいよう反転させずに別に描く */
 export function renderPart(b: Board, part: Part, pl: Placement, geo: FpGeometry, viewSide: Side, o: PartRenderOpts): string {
   const classes = ['part', `fp-${part.footprint}`, `state-${o.state}`];
+  if (getFootprint(part.footprint)?.category === 'マイコンボード' && part.params.mount !== 'direct') classes.push('in-socket');
   if (o.opposite) classes.push('opposite');
   if (o.selected) classes.push('selected');
   if (o.ghost) classes.push('ghost');
   const data = o.opposite || o.ghost || o.icon ? '' : ` data-part="${esc(part.id)}"`;
-  let s = `<g class="${classes.join(' ')}"${data}><g transform="${partTransform(b, pl, viewSide)}">`;
+  // 格子からずれた穴に挿した部品は、実際の穴の位置に合わせてずらす
+  const shift = partShift(b, part, pl);
+  const move = shift.dx || shift.dy ? ` transform="translate(${f(viewSide === 'top' ? shift.dx : -shift.dx)} ${f(shift.dy)})"` : '';
+  let s = `<g class="${classes.join(' ')}"${data}${move}><g transform="${partTransform(b, pl, viewSide)}">`;
   s += shapeSvg(geo.shape, part.footprint);
-  if (part.footprint === 'resistor-axial') s += resistorBandsSvg(geo.shape, part.value);
+  if (part.footprint === 'resistor-axial' && part.params.body !== 'cement') s += resistorBandsSvg(geo.shape, part.value);
   for (const p of geo.pins) {
     s += p.num === '1' || p.num.endsWith('-1')
       ? `<rect class="pin pin1" x="${f(p.x - 0.2)}" y="${f(p.y - 0.2)}" width="0.4" height="0.4"/>`
@@ -188,9 +263,10 @@ export function renderPart(b: Board, part: Part, pl: Placement, geo: FpGeometry,
     let anchor = '';
     // アキシャル部品（抵抗のカラーコードなど）は本体を隠さないよう、ラベルを本体の外に出す
     if (geo.shape.type === 'axial') {
-      if (pl.rot === 0 || pl.rot === 180) vy -= 0.75;
+      const out = (geo.shape.rect.y1 - geo.shape.rect.y0) / 2;
+      if (pl.rot === 0 || pl.rot === 180) vy = cy - out - 0.2;
       else {
-        vx += 0.6;
+        vx += out + 0.2;
         anchor = ' text-anchor="start"';
       }
     }
@@ -201,7 +277,7 @@ export function renderPart(b: Board, part: Part, pl: Placement, geo: FpGeometry,
   return s;
 }
 
-const pts = (b: Board, side: Side, points: Hole[]): string => points.map(([x, y]) => `${viewX(b, side, x)},${y}`).join(' ');
+const pts = (b: Board, side: Side, points: Hole[]): string => points.map(([x, y]) => viewPos(b, side, x, y).map(f).join(',')).join(' ');
 
 export interface WireRenderOpts {
   opposite: boolean;
@@ -224,7 +300,10 @@ export function renderWire(b: Board, w: Wire, viewSide: Side, o: WireRenderOpts)
   // 色を選べるのは被覆線だけ。すずめっき線・ブリッジは見やすい既定の色で描く
   s += w.kind === 'insulated' ? `<polyline class="core" points="${p}" style="stroke:${esc(w.color)}"/>` : `<polyline class="core" points="${p}"/>`;
   if (!o.opposite && w.kind !== 'bridge') {
-    for (const [x, y] of o.conducting) s += `<circle class="solder" cx="${viewX(b, viewSide, x)}" cy="${y}" r="0.17"/>`;
+    for (const [x, y] of o.conducting) {
+      const [vx, vy] = viewPos(b, viewSide, x, y);
+      s += `<circle class="solder" cx="${f(vx)}" cy="${f(vy)}" r="0.17"/>`;
+    }
   }
   if (!o.opposite) s += `<polyline class="hit" points="${p}"/>`;
   s += '</g>';
@@ -282,21 +361,24 @@ export function renderContents(project: Project, a: Analysis, side: Side, layers
 
 export function renderHandles(b: Board, w: Wire, viewSide: Side): string {
   return w.points
-    .map(([x, y], i) => `<circle class="handle" data-handle="${i}" data-wire-handle="${esc(w.id)}" cx="${viewX(b, viewSide, x)}" cy="${y}" r="0.24"/>`)
+    .map(([x, y], i) => {
+      const [vx, vy] = viewPos(b, viewSide, x, y);
+      return `<circle class="handle" data-handle="${i}" data-wire-handle="${esc(w.id)}" cx="${f(vx)}" cy="${f(vy)}" r="0.24"/>`;
+    })
     .join('');
 }
 
 export function renderDraft(b: Board, side: Side, points: Hole[], kind: Wire['kind'], color: string): string {
   if (points.length === 0) return '';
   const p = pts(b, side, points);
-  const ends = points.map(([x, y]) => `<circle cx="${viewX(b, side, x)}" cy="${y}" r="0.15"/>`).join('');
+  const ends = points.map(([x, y]) => viewPos(b, side, x, y)).map(([vx, vy]) => `<circle cx="${f(vx)}" cy="${f(vy)}" r="0.15"/>`).join('');
   return `<g class="draft draft-${kind}"><polyline points="${p}" style="stroke:${esc(color)}"/>${ends}</g>`;
 }
 
-/** 部品棚・手元に並べるイメージ（既定パラメータの部品を部品面から見た図） */
-export function renderFootprintIcon(footprint: string): string {
+/** 部品棚・手元に並べるイメージ（部品面から見た図） */
+export function renderFootprintIcon(footprint: string, given: Part['params'] = {}, value = ''): string {
   const def = getFootprint(footprint);
-  const params = def ? defaultParams(def) : {};
+  const params = def ? completeParams(def, given) : given;
   const geo = generateFootprint(footprint, params);
   const r = geo.bounds;
   const pad = 0.35;
@@ -310,7 +392,7 @@ export function renderFootprintIcon(footprint: string): string {
   const cx = (x0 + x1) / 2;
   const cy = (y0 + y1) / 2;
   const board: Board = { cols: 1, rows: 1, pitchMm: 2.54, marginMm: 0, type: 'single', disabledHoles: [] };
-  const part: Part = { id: '', ref: '', footprint, params, value: '', note: '', placement: null };
+  const part: Part = { id: '', ref: '', footprint, params, value, note: '', placement: null };
   const body = renderPart(board, part, { side: 'top', x: 0, y: 0, rot: 0 }, geo, 'top', {
     opposite: false,
     selected: false,

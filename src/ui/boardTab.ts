@@ -1,5 +1,6 @@
 import { BoardView } from '../canvas/boardView';
-import { PRESETS, getPreset, holesBlockedByMounting } from '../library/presets';
+import { boardFromPreset, getPreset, holeCount, PRESETS } from '../library/presets';
+import { isHole, PLAIN_BOARD } from '../logic/boardLayout';
 import { inBoard, pinsAt } from '../logic/geometry';
 import type { Store } from '../model/store';
 import type { Board, BoardType } from '../model/types';
@@ -16,10 +17,10 @@ export function applyBoard(store: Store, next: Partial<Board>): boolean {
   const nb: Board = { ...store.project.board, ...next };
   nb.cols = Math.max(2, Math.min(200, Math.round(nb.cols)));
   nb.rows = Math.max(2, Math.min(200, Math.round(nb.rows)));
-  const outParts = store.project.parts.filter((p) => p.placement && pinsAt(p, p.placement).some((pin) => !inBoard(nb, pin.x, pin.y)));
-  const outWires = store.project.wires.filter((w) => w.points.some(([x, y]) => !inBoard(nb, x, y)));
+  const outParts = store.project.parts.filter((p) => p.placement && pinsAt(p, p.placement).some((pin) => !isHole(nb, pin.x, pin.y)));
+  const outWires = store.project.wires.filter((w) => w.points.some(([x, y]) => !isHole(nb, x, y)));
   if (outParts.length || outWires.length) {
-    const msg = `新しいサイズでは、部品 ${outParts.length} 個（${outParts.map((p) => p.ref).join(', ')}）と配線 ${outWires.length} 本が基板の外に出ます。\n部品を未配置に戻し、配線を削除して変更しますか？`;
+    const msg = `新しい基板では、部品 ${outParts.length} 個${outParts.length ? `（${outParts.map((p) => p.ref).join(', ')}）` : ''}と配線 ${outWires.length} 本が、基板の外か穴のない位置になります。\n部品を未配置に戻し、配線を削除して変更しますか？`;
     if (!confirm(msg)) return false;
   }
   const partIds = new Set(outParts.map((p) => p.id));
@@ -42,10 +43,23 @@ export function renderBoardTab(store: Store, el: HTMLElement): void {
       <h2>基板の設定</h2>
       <label>プリセット<select name="preset">
         <option value="">カスタム</option>
-        ${PRESETS.map((p) => `<option value="${p.id}"${p.id === b.preset ? ' selected' : ''}>${esc(p.name)}（${p.cols}×${p.rows} 穴）</option>`).join('')}
+        ${[...new Set(PRESETS.map((p) => p.group))]
+          .map(
+            (g) =>
+              `<optgroup label="${esc(g)}">${PRESETS.filter((p) => p.group === g)
+                .map((p) => `<option value="${p.id}"${p.id === b.preset ? ' selected' : ''}>${esc(p.name)}</option>`)
+                .join('')}</optgroup>`,
+          )
+          .join('')}
       </select></label>
-      ${preset ? `<p class="note">外形 ${preset.widthMm}×${preset.heightMm}mm・${preset.type === 'single' ? '片面' : '両面スルーホール'}・取付穴 φ${preset.mountingHoles[0]?.dMm ?? '-'}mm（取付穴に重なる穴があれば使用禁止にします）。<a href="${esc(preset.url ?? '')}" target="_blank" rel="noopener">商品ページ</a></p>` : ''}
-      ${preset?.unverified ? `<p class="note warn">${esc(preset.unverified)}。実物と違う場合は穴数を直してください。</p>` : ''}
+      ${
+        preset
+          ? `<p class="note">外形 ${preset.widthMm}×${preset.heightMm}mm・${preset.type === 'single' ? '片面' : '両面スルーホール'}・穴 ${holeCount(preset)} 個${
+              preset.mountingHoles.length ? `・取付穴 φ${preset.mountingHoles[0].dMm}mm` : ''
+            }。${preset.note ? `${esc(preset.note)}。` : ''}${preset.url ? `<a href="${esc(preset.url)}" target="_blank" rel="noopener">商品ページ</a>` : ''}</p>`
+          : ''
+      }
+      ${preset?.unverified ? `<p class="note warn">目安: ${esc(preset.unverified)}。</p>` : ''}
       <fieldset class="size-mode">
         <legend>サイズの指定方法</legend>
         <label class="inline"><input type="radio" name="mode" value="holes"${sizeMode === 'holes' ? ' checked' : ''}> 穴数</label>
@@ -70,7 +84,7 @@ export function renderBoardTab(store: Store, el: HTMLElement): void {
         <option value="double"${b.type === 'double' ? ' selected' : ''}>両面スルーホール</option>
       </select></label>
       <div class="buttons"><button class="primary apply">サイズを適用</button></div>
-      <p class="muted">現在: ${b.cols} × ${b.rows} 穴（約 ${mmFromHoles(b.cols, b.pitchMm, b.marginMm)} × ${mmFromHoles(b.rows, b.pitchMm, b.marginYMm ?? b.marginMm)} mm）、ピッチ ${b.pitchMm}mm</p>
+      <p class="muted">現在: ${b.cols} × ${b.rows} 穴（約 ${b.widthMm ?? mmFromHoles(b.cols, b.pitchMm, b.marginMm)} × ${b.heightMm ?? mmFromHoles(b.rows, b.pitchMm, b.marginYMm ?? b.marginMm)} mm）、ピッチ ${b.pitchMm}mm</p>
       <h3>使用禁止穴</h3>
       <p class="muted">右の図で穴をクリックすると、使用禁止（×）を切り替えます。ネジ穴の周りなどに使います。</p>
       <p>${b.disabledHoles.length} 個 <button class="small clear-disabled"${b.disabledHoles.length ? '' : ' disabled'}>すべて解除</button></p>
@@ -106,9 +120,7 @@ export function renderBoardTab(store: Store, el: HTMLElement): void {
       });
       return;
     }
-    const geo = { cols: p.cols, rows: p.rows, pitchMm: b.pitchMm, marginMm: p.marginMm, marginYMm: p.marginYMm };
-    if (!applyBoard(store, { preset: p.id, ...geo, type: p.type, mountingHoles: p.mountingHoles, disabledHoles: holesBlockedByMounting(geo, p.mountingHoles) }))
-      store.emit('panel');
+    if (!applyBoard(store, boardFromPreset(p))) store.emit('panel');
   });
   q('.apply').addEventListener('click', () => {
     const margin = Math.max(0, Number(q<HTMLInputElement>('[name=margin]').value) || 0);
@@ -118,7 +130,13 @@ export function renderBoardTab(store: Store, el: HTMLElement): void {
         ? { cols: Number(q<HTMLInputElement>('[name=cols]').value), rows: Number(q<HTMLInputElement>('[name=rows]').value) }
         : updateComputed();
     const changed = size.cols !== b.cols || size.rows !== b.rows;
-    applyBoard(store, { ...size, marginMm: margin, marginYMm: marginY, ...(changed ? { preset: undefined, mountingHoles: [] } : {}) });
+    // 穴数を変えたら、プリセットの形や銅箔パターンは引き継がず、普通の長方形の基板にする
+    const special = b.missing || b.tracks || b.offsets || b.outlineMm;
+    if (changed && special && !confirm('穴数を変えると、プリセットの形・配線パターン・端子名は消え、普通の長方形の基板になります。変更しますか？')) {
+      store.emit('panel');
+      return;
+    }
+    applyBoard(store, { ...size, marginMm: margin, marginYMm: marginY, ...(changed ? PLAIN_BOARD : {}) });
   });
   for (const name of ['margin', 'marginY'] as const) {
     q<HTMLInputElement>(`[name=${name}]`).addEventListener('change', (e) => {
@@ -126,6 +144,10 @@ export function renderBoardTab(store: Store, el: HTMLElement): void {
       store.update((p) => {
         if (name === 'margin') p.board.marginMm = v;
         else p.board.marginYMm = v;
+        // 実物の外形ではなくなるので、余白から決まる長方形にする
+        delete p.board.widthMm;
+        delete p.board.heightMm;
+        delete p.board.outlineMm;
       });
     });
   }

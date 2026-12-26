@@ -1,6 +1,7 @@
-import { marginP, marginYP, renderBoard, renderContents } from '../canvas/render';
+import { renderBoard, renderContents } from '../canvas/render';
 import type { Analysis } from '../logic/analysis';
-import { boundsAt, partGeometry, viewX } from '../logic/geometry';
+import { partShift, viewRect } from '../logic/boardLayout';
+import { boundsAt, partGeometry, shiftRect, viewX } from '../logic/geometry';
 import type { Project, Side } from '../model/types';
 
 /** 出力する面 */
@@ -28,18 +29,17 @@ const f = (n: number): string => (Math.round(n * 1000) / 1000).toString();
 /** 基板・座標・見出しと、基板からはみ出した部品の外形まで入る範囲 */
 export function drawingBox(project: Project, side: Side, o: DrawingOptions): Box {
   const b = project.board;
-  const m = marginP(b);
-  const my = marginYP(b);
-  let x0 = -m - (o.coords ? 1.9 : 0.4);
-  let y0 = -my - (o.coords ? 1.2 : 0.4);
-  let x1 = b.cols - 1 + m + 0.4;
-  let y1 = b.rows - 1 + my + 1.4;
+  const e = viewRect(b, side);
+  let x0 = e.x0 - (o.coords ? 1.9 : 0.4);
+  let y0 = e.y0 - (o.coords ? 1.2 : 0.4);
+  let x1 = e.x1 + 0.4;
+  let y1 = e.y1 + 1.4;
   // 小さい基板でも「はんだ面（裏）から見た図・左右反転」の見出しが切れないようにする
   x0 = Math.min(x0, x1 - 10);
   for (const part of project.parts) {
     const pl = part.placement;
     if (!pl || (pl.side !== side && !o.opposite)) continue;
-    const r = boundsAt(pl, partGeometry(part).bounds);
+    const r = shiftRect(boundsAt(pl, partGeometry(part).bounds), partShift(b, part, pl));
     const vx = [viewX(b, side, r.x0), viewX(b, side, r.x1)];
     x0 = Math.min(x0, Math.min(...vx) - 0.4);
     x1 = Math.max(x1, Math.max(...vx) + 0.4);

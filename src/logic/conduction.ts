@@ -1,4 +1,5 @@
-import type { BoardType, Hole, Wire } from '../model/types';
+import type { Board, BoardType, Hole, Wire } from '../model/types';
+import { holePos, isHole } from './boardLayout';
 import { gcd } from './geometry';
 
 /** 線分 a→b 上にちょうど乗っている格子点（両端を含む） */
@@ -33,7 +34,7 @@ export function isAdjacent(a: Hole, b: Hole): boolean {
  * - はんだブリッジ: 両端の 2 穴
  * - 被覆線: 始点・終点のみ
  */
-export function conductingHoles(wire: Wire, boardType: BoardType): Hole[] {
+export function conductingHoles(wire: Wire, boardType: BoardType, board?: Board): Hole[] {
   const pts = wire.points;
   if (pts.length === 0) return [];
   if (wireUsable(wire, boardType)) return [];
@@ -43,9 +44,38 @@ export function conductingHoles(wire: Wire, boardType: BoardType): Hole[] {
   // bare
   if (wire.side === 'top' && boardType === 'single') return dedupe(pts);
   const out: Hole[] = [];
+  if (board && (board.offsets?.length || board.missing?.length)) {
+    // 格子からずれた穴や、穴のない位置がある基板: 実際の穴の位置で調べる
+    for (let i = 1; i < pts.length; i++) {
+      out.push(pts[i - 1]);
+      out.push(...holesNearSegment(board, pts[i - 1], pts[i], 1e-6).map((h) => h.hole));
+      out.push(pts[i]);
+    }
+    return dedupe(out);
+  }
   for (let i = 1; i < pts.length; i++) out.push(...latticePointsOnSegment(pts[i - 1], pts[i]));
   if (pts.length === 1) out.push(pts[0]);
   return dedupe(out);
+}
+
+/** 線分から reach（ピッチ単位）以内にある穴と、その距離。始点に近い順 */
+function holesNearSegment(b: Board, from: Hole, to: Hole, reach: number): { hole: Hole; dist: number }[] {
+  const [ax, ay] = holePos(b, ...from);
+  const [bx, by] = holePos(b, ...to);
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const found: { hole: Hole; dist: number; t: number }[] = [];
+  for (let x = Math.floor(Math.min(ax, bx)) - 1; x <= Math.ceil(Math.max(ax, bx)) + 1; x++) {
+    for (let y = Math.floor(Math.min(ay, by)) - 1; y <= Math.ceil(Math.max(ay, by)) + 1; y++) {
+      if (!isHole(b, x, y)) continue;
+      const [px, py] = holePos(b, x, y);
+      const t = len2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+      const dist = Math.hypot(px - ax - dx * t, py - ay - dy * t);
+      if (dist <= reach) found.push({ hole: [x, y], dist, t });
+    }
+  }
+  return found.sort((p, q) => p.t - q.t);
 }
 
 function dedupe(holes: Hole[]): Hole[] {
@@ -65,10 +95,18 @@ function dedupe(holes: Hole[]): Hole[] {
  * 斜めのすずめっき線が、真上ではないが穴の中心の近く（threshold ピッチ未満）を通る穴。
  * ランドに触れるおそれがある箇所として警告に使う。
  */
-export function nearMissHoles(wire: Wire, threshold = 0.35): Hole[] {
+export function nearMissHoles(wire: Wire, threshold = 0.35, board?: Board): Hole[] {
   if (wire.kind !== 'bare') return [];
   const out: Hole[] = [];
   const pts = wire.points;
+  if (board && (board.offsets?.length || board.missing?.length)) {
+    for (let i = 1; i < pts.length; i++) {
+      for (const { hole, dist } of holesNearSegment(board, pts[i - 1], pts[i], threshold)) {
+        if (dist > 1e-6 && dist < threshold) out.push(hole);
+      }
+    }
+    return dedupe(out);
+  }
   for (let i = 1; i < pts.length; i++) {
     const [ax, ay] = pts[i - 1];
     const [bx, by] = pts[i];
