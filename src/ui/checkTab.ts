@@ -1,5 +1,6 @@
 import type { Store } from '../model/store';
 import { holeLabel } from '../logic/geometry';
+import { pathText } from '../logic/shortPath';
 import { esc, html } from './dom';
 import { getViews } from './designTab';
 import { createExportCard } from './exportCard';
@@ -28,10 +29,10 @@ export function renderCheckTab(store: Store, el: HTMLElement): void {
         issues
           .map(
             (i, idx) =>
-              `<li class="issue ${i.severity}" data-idx="${idx}"><span class="badge ${i.severity}">${i.severity === 'error' ? 'エラー' : '警告'}</span> ${esc(i.message)} <small>${i.holes
+              `<li class="issue ${i.severity}" data-idx="${idx}"><span class="badge ${i.severity}">${i.severity === 'error' ? 'エラー' : '警告'}</span> ${esc(i.message)} ${i.path?.length ? `<div class="route">経路: ${esc(pathText(i.path))}</div>` : `<small>${i.holes
                 .slice(0, 4)
                 .map(([x, y]) => holeLabel(x, y))
-                .join(', ')}${i.holes.length > 4 ? '…' : ''}</small></li>`,
+                .join(', ')}${i.holes.length > 4 ? '…' : ''}</small>`}</li>`,
           )
           .join('') || '<li class="empty">問題は見つかりませんでした</li>'
       }</ul>

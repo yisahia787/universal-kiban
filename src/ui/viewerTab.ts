@@ -53,7 +53,8 @@ function holeInfo(store: Store, hole: Hole): string {
       return `<p><b>${esc(part?.ref ?? '?')}</b> ${esc(part ? part.value || itemName(part) : '')}<br>ピン ${esc(p.num)}${p.name ? `「${esc(p.name)}」` : ''}・${sideName(part?.placement?.side ?? 'top')}</p>`;
     })
     .join('');
-  return `<h2>穴 ${holeLabel(hole[0], hole[1])}</h2>${rows}${pins.length || net ? netBlock(store, net) : '<p class="muted">何もつながっていません</p>'}`;
+  const covered = store.project.insulation.filter((i) => i.x === hole[0] && i.y === hole[1]).map((i) => `<p>${sideName(i.side)}は絶縁（すずめっき線は触れないように通す）</p>`);
+  return `<h2>穴 ${holeLabel(hole[0], hole[1])}</h2>${rows}${covered.join('')}${pins.length || net ? netBlock(store, net) : '<p class="muted">何もつながっていません</p>'}`;
 }
 
 function partInfo(store: Store, part: Part): string {

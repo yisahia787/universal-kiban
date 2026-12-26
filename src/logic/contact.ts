@@ -42,11 +42,15 @@ export const trackPoints = (b: Board, t: BoardTrack): [number, number][] => t.pa
 
 export const boundsTouch = (a: Rect, b: Rect): boolean => a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
 
-export function wireContact(a: Pick<Wire, 'points'>, b: Pick<Wire, 'points'>): Pt | null {
+/** 2 本の配線が触れる点。insulatedAt を渡すと、絶縁した所を横切るだけの接触は数えない */
+export function wireContact(a: Pick<Wire, 'points'>, b: Pick<Wire, 'points'>, insulatedAt?: (p: Pt) => boolean): Pt | null {
   for (let i = 1; i < a.points.length; i++) {
     for (let j = 1; j < b.points.length; j++) {
-      const p = segmentContact(a.points[i - 1], a.points[i], b.points[j - 1], b.points[j]);
-      if (p) return p;
+      const [p0, p1, q0, q1] = [a.points[i - 1], a.points[i], b.points[j - 1], b.points[j]];
+      const p = segmentContact(p0, p1, q0, q1);
+      if (!p) continue;
+      const parallel = Math.abs((p1[0] - p0[0]) * (q1[1] - q0[1]) - (p1[1] - p0[1]) * (q1[0] - q0[0])) < EPS;
+      if (parallel || !insulatedAt?.(p)) return p;
     }
   }
   return null;

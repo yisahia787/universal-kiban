@@ -4,6 +4,7 @@ import type { Board, Hole, Part, Placement, Project, Side, Wire } from '../model
 import { parseResistance, resistorBands } from '../logic/colorCode';
 import { isHole, isOffset, partShift, viewPos, viewRect } from '../logic/boardLayout';
 import { trackPoints } from '../logic/contact';
+import type { PathStep } from '../logic/shortPath';
 import { colLabel, localToTop, partGeometry, viewX } from '../logic/geometry';
 
 export const esc = (s: string): string =>
@@ -308,6 +309,30 @@ export function renderWire(b: Board, w: Wire, viewSide: Side, o: WireRenderOpts)
   return s;
 }
 
+/** 絶縁した穴の印。線の下に敷くので、すずめっき線は上を通って見える。反対の面の絶縁は点線の輪だけにする */
+export function renderInsulation(b: Board, x: number, y: number, viewSide: Side, opposite: boolean): string {
+  const [vx, vy] = viewPos(b, viewSide, x, y);
+  return `<circle class="insulation${opposite ? ' opposite' : ''}" cx="${f(vx)}" cy="${f(vy)}" r="0.44"/>`;
+}
+
+/** 短絡の経路。この面を通るところは実線、反対の面などを通るところは点線 */
+export function renderShortPath(project: Project, path: PathStep[], viewSide: Side): string {
+  const b = project.board;
+  if (!path.length) return '';
+  const lines = path
+    .map((s) => {
+      const wire = project.wires.find((w) => w.id === s.link.wireId);
+      const points = wire && wire.points.length > 2 ? wire.points : [s.from, s.to];
+      return `<polyline class="${s.link.side === viewSide ? 'here' : 'there'}" points="${pts(b, viewSide, points)}"/>`;
+    })
+    .join('');
+  const ends = [path[0].from, path[path.length - 1].to]
+    .map(([x, y]) => viewPos(b, viewSide, x, y))
+    .map(([vx, vy]) => `<circle cx="${f(vx)}" cy="${f(vy)}" r="0.5"/>`)
+    .join('');
+  return `<g class="short-path">${lines}${ends}</g>`;
+}
+
 export interface ContentLayers {
   topParts: boolean;
   topWires: boolean;
@@ -341,6 +366,9 @@ export function renderContents(project: Project, a: Analysis, side: Side, layers
         state: !marks ? 'ok' : a.badParts.has(part.id) ? 'bad' : a.warnParts.has(part.id) ? 'warn' : 'ok',
         labels: layers.labels,
       });
+    }
+    for (const i of project.insulation) {
+      if ((i.side !== side) === opposite && isHole(b, i.x, i.y) && (i.side === 'top' ? layers.topWires : layers.bottomWires)) s += renderInsulation(b, i.x, i.y, side, opposite);
     }
     for (const wire of project.wires) {
       if ((wire.side !== side) !== opposite || !(wire.side === 'top' ? layers.topWires : layers.bottomWires)) continue;

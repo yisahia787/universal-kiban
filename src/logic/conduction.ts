@@ -1,6 +1,6 @@
 import type { Board, BoardType, Hole, Wire } from '../model/types';
 import { holePos, isHole } from './boardLayout';
-import { gcd } from './geometry';
+import { gcd, holeKey } from './geometry';
 
 /** 線分 a→b 上にちょうど乗っている格子点（両端を含む） */
 export function latticePointsOnSegment(a: Hole, b: Hole): Hole[] {
@@ -56,6 +56,16 @@ export function conductingHoles(wire: Wire, boardType: BoardType, board?: Board)
   for (let i = 1; i < pts.length; i++) out.push(...latticePointsOnSegment(pts[i - 1], pts[i]));
   if (pts.length === 1) out.push(pts[0]);
   return dedupe(out);
+}
+
+/**
+ * 絶縁した穴を除いた、導通する穴。masked は配線と同じ面で絶縁した穴のキー。
+ * 線の端と折れ点は穴に差してはんだ付けするので、絶縁していても導通する。
+ */
+export function withoutInsulated(wire: Wire, holes: Hole[], masked: Set<string>): Hole[] {
+  if (!masked.size || wire.kind !== 'bare') return holes;
+  const fixed = new Set(wire.points.map((p) => holeKey(...p)));
+  return holes.filter((h) => fixed.has(holeKey(...h)) || !masked.has(holeKey(...h)));
 }
 
 /** 線分から reach（ピッチ単位）以内にある穴と、その距離。始点に近い順 */
