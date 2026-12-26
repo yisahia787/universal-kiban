@@ -6,7 +6,7 @@ import type { Camera, Store } from '../model/store';
 import type { Hole, Part, Placement, Side } from '../model/types';
 import { cancel, constrain, netClick, placePart, resizedPart, toggleDisabledHole, wireClick } from '../ui/actions';
 import { keys } from '../ui/keys';
-import { esc, marginP, marginYP, renderBoard, renderDraft, renderHandles, renderPart, renderWire } from './render';
+import { esc, marginP, marginYP, renderBoard, renderContents, renderDraft, renderHandles, renderPart } from './render';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 let uidCounter = 0;
@@ -434,8 +434,6 @@ export class BoardView {
     this.svg.setAttribute('class', `side-${this.side} tool-${ui.tool}${ui.placing ? ' placing' : ''}`);
 
     const layers = ui.layers;
-    const showParts = (s: Side) => (s === 'top' ? layers.topParts : layers.bottomParts);
-    const showWires = (s: Side) => (s === 'top' ? layers.topWires : layers.bottomWires);
     const design = this.mode === 'design';
 
     const netId = ui.netHole ? a.netOfHole.get(holeKey(ui.netHole[0], ui.netHole[1])) : undefined;
@@ -443,40 +441,8 @@ export class BoardView {
 
     let s = renderBoard(b, this.side, this.uid, layers.coords);
 
-    const drawParts = (opposite: boolean) => {
-      for (const part of store.project.parts) {
-        const pl = part.placement;
-        if (!pl || (pl.side !== this.side) !== opposite || !showParts(pl.side)) continue;
-        s += renderPart(b, part, pl, partGeometry(part), this.side, {
-          opposite,
-          selected: !opposite && ui.selParts.includes(part.id),
-          state: a.badParts.has(part.id) ? 'bad' : a.warnParts.has(part.id) ? 'warn' : 'ok',
-          labels: layers.labels,
-        });
-      }
-    };
-    const drawWires = (opposite: boolean) => {
-      for (const wire of store.project.wires) {
-        if ((wire.side !== this.side) !== opposite || !showWires(wire.side)) continue;
-        s += renderWire(b, wire, this.side, {
-          opposite,
-          selected: !opposite && ui.selWires.includes(wire.id),
-          bad: a.badWires.has(wire.id),
-          netHighlight: !!net?.wires.has(wire.id),
-          conducting: a.wireHoles.get(wire.id) ?? [],
-        });
-      }
-    };
-
     if (design) {
-      if (layers.opposite) {
-        s += '<g class="opposite-layer">';
-        drawParts(true);
-        drawWires(true);
-        s += '</g>';
-      }
-      drawParts(false);
-      drawWires(false);
+      s += renderContents(store.project, a, this.side, layers, { selParts: ui.selParts, selWires: ui.selWires, netWires: net?.wires });
 
       // 選択中の配線の編集ハンドル
       if (ui.tool === 'select' && ui.selWires.length === 1 && ui.selParts.length === 0) {
@@ -558,7 +524,7 @@ export class BoardView {
     if (this.drag?.type === 'band') {
       const [ax, ay] = this.drag.start;
       const [bx, by] = this.drag.cur;
-      s += `<rect class="band" x="${Math.min(ax, bx)}" y="${Math.min(ay, by)}" width="${Math.abs(ax - bx)}" height="${Math.abs(ay - by)}"/>`;
+      s += `<rect class="select-band" x="${Math.min(ax, bx)}" y="${Math.min(ay, by)}" width="${Math.abs(ax - bx)}" height="${Math.abs(ay - by)}"/>`;
     }
     this.svg.innerHTML = s;
   }

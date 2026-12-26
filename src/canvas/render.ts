@@ -1,7 +1,8 @@
 import { defaultParams, generateFootprint, getFootprint, type BodyShape, type FpGeometry } from '../library/footprints';
-import type { Board, Hole, Part, Placement, Side, Wire } from '../model/types';
+import type { Analysis } from '../logic/analysis';
+import type { Board, Hole, Part, Placement, Project, Side, Wire } from '../model/types';
 import { parseResistance, resistorBands } from '../logic/colorCode';
-import { colLabel, localToTop, viewX } from '../logic/geometry';
+import { colLabel, localToTop, partGeometry, viewX } from '../logic/geometry';
 
 export const esc = (s: string): string =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -11,17 +12,33 @@ const f = (n: number): string => (Math.round(n * 1000) / 1000).toString();
 export const marginP = (b: Board): number => b.marginMm / b.pitchMm;
 export const marginYP = (b: Board): number => (b.marginYMm ?? b.marginMm) / b.pitchMm;
 
-/** 基板・穴・座標ラベル */
-export function renderBoard(b: Board, side: Side, uid: string, coords: boolean): string {
+/** すべての穴の位置に半径 r の円を描く 1 本のパス */
+function holesPath(b: Board, r: number): string {
+  let d = '';
+  for (let y = 0; y < b.rows; y++) for (let x = 0; x < b.cols; x++) d += `M${f(x - r)} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+  return d;
+}
+
+/**
+ * 基板・穴・座標ラベル。
+ * uid を渡すと穴を模様（pattern）で描く（画面用。穴が多くても軽い）。
+ * null なら輪郭で描く（画像・印刷用。模様は印刷や PDF でぼやけるため）。
+ */
+export function renderBoard(b: Board, side: Side, uid: string | null, coords: boolean): string {
   const m = marginP(b);
   const my = marginYP(b);
   const hasLand = side === 'bottom' || b.type === 'double';
-  const pat = hasLand
-    ? `<circle cx="0.5" cy="0.5" r="0.34" class="land"/><circle cx="0.5" cy="0.5" r="0.15" class="hole"/>`
-    : `<circle cx="0.5" cy="0.5" r="0.17" class="hole-ring"/><circle cx="0.5" cy="0.5" r="0.15" class="hole"/>`;
-  let s = `<defs><pattern id="hp-${uid}" x="-0.5" y="-0.5" width="1" height="1" patternUnits="userSpaceOnUse">${pat}</pattern></defs>`;
+  const rings: [string, number][] = [hasLand ? ['land', 0.34] : ['hole-ring', 0.17], ['hole', 0.15]];
+  let s = '';
+  if (uid !== null) {
+    const pat = rings.map(([c, r]) => `<circle cx="0.5" cy="0.5" r="${r}" class="${c}"/>`).join('');
+    s += `<defs><pattern id="hp-${uid}" x="-0.5" y="-0.5" width="1" height="1" patternUnits="userSpaceOnUse">${pat}</pattern></defs>`;
+  }
   s += `<rect class="board board-${side}" x="${f(-m)}" y="${f(-my)}" width="${f(b.cols - 1 + 2 * m)}" height="${f(b.rows - 1 + 2 * my)}" rx="0.3"/>`;
-  s += `<rect x="-0.5" y="-0.5" width="${b.cols}" height="${b.rows}" fill="url(#hp-${uid})"/>`;
+  s +=
+    uid !== null
+      ? `<rect x="-0.5" y="-0.5" width="${b.cols}" height="${b.rows}" fill="url(#hp-${uid})"/>`
+      : rings.map(([c, r]) => `<path class="${c}" d="${holesPath(b, r)}"/>`).join('');
   for (const mh of b.mountingHoles ?? []) {
     const cx = mh.xMm / b.pitchMm - m;
     const vx = side === 'top' ? cx : b.cols - 1 - cx;
@@ -212,6 +229,55 @@ export function renderWire(b: Board, w: Wire, viewSide: Side, o: WireRenderOpts)
   if (!o.opposite) s += `<polyline class="hit" points="${p}"/>`;
   s += '</g>';
   return s;
+}
+
+export interface ContentLayers {
+  topParts: boolean;
+  topWires: boolean;
+  bottomParts: boolean;
+  bottomWires: boolean;
+  opposite: boolean;
+  labels: boolean;
+}
+
+export interface ContentMarks {
+  selParts: string[];
+  selWires: string[];
+  /** 強調表示するネットの配線 */
+  netWires?: Set<string>;
+}
+
+/**
+ * 基板上の部品と配線を描く（設計画面と画像・印刷で共通）。
+ * marks を省略すると、選択・警告などの編集用の印を付けずに描く。
+ */
+export function renderContents(project: Project, a: Analysis, side: Side, layers: ContentLayers, marks?: ContentMarks): string {
+  const b = project.board;
+  const draw = (opposite: boolean): string => {
+    let s = '';
+    for (const part of project.parts) {
+      const pl = part.placement;
+      if (!pl || (pl.side !== side) !== opposite || !(pl.side === 'top' ? layers.topParts : layers.bottomParts)) continue;
+      s += renderPart(b, part, pl, partGeometry(part), side, {
+        opposite,
+        selected: !opposite && !!marks?.selParts.includes(part.id),
+        state: !marks ? 'ok' : a.badParts.has(part.id) ? 'bad' : a.warnParts.has(part.id) ? 'warn' : 'ok',
+        labels: layers.labels,
+      });
+    }
+    for (const wire of project.wires) {
+      if ((wire.side !== side) !== opposite || !(wire.side === 'top' ? layers.topWires : layers.bottomWires)) continue;
+      s += renderWire(b, wire, side, {
+        opposite,
+        selected: !opposite && !!marks?.selWires.includes(wire.id),
+        bad: !!marks && a.badWires.has(wire.id),
+        netHighlight: !!marks?.netWires?.has(wire.id),
+        conducting: a.wireHoles.get(wire.id) ?? [],
+      });
+    }
+    return s;
+  };
+  return (layers.opposite ? `<g class="opposite-layer">${draw(true)}</g>` : '') + draw(false);
 }
 
 export function renderHandles(b: Board, w: Wire, viewSide: Side): string {
