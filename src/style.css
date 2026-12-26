@@ -971,7 +971,12 @@ svg.placing {
   stroke-width: 0.03;
 }
 .part .xh-slot {
-  fill: #f4f1e6;
+  fill: #cfc7b0;
+}
+.part .xh-lock {
+  fill: rgba(0, 0, 0, 0.16);
+  stroke: rgba(0, 0, 0, 0.35);
+  stroke-width: 0.03;
 }
 .in-socket .pin {
   fill: #050505;

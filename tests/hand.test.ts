@@ -75,6 +75,20 @@ describe('XH コネクタ', () => {
     expect((g.bounds.x1 - g.bounds.x0) * 2.54).toBeCloseTo(12.4);
     expect((g.bounds.y1 - g.bounds.y0) * 2.54).toBeCloseTo(5.75);
   });
+  it('切り欠きは、ピンから近い側（2.35mm 側）の、両端のピンの正面にある', () => {
+    for (const count of [2, 4]) {
+      const { shape } = generateFootprint('xh', { count });
+      if (shape.type !== 'boxed') throw new Error(shape.type);
+      expect(shape.rect.y0 * 2.54).toBeCloseTo(-2.35);
+      expect(shape.rect.y1 * 2.54).toBeCloseTo(3.4);
+      const notches = shape.slots.filter((s) => s.y0 === shape.rect.y0);
+      expect(notches).toHaveLength(2);
+      const mid = (s: { x0: number; x1: number }) => (s.x0 + s.x1) / 2;
+      expect(Math.abs(mid(notches[0]) - 0)).toBeLessThan(0.05);
+      expect(Math.abs(mid(notches[1]) - (count - 1))).toBeLessThan(0.05);
+      expect(shape.slots.some((s) => s.y1 === shape.rect.y1)).toBe(false);
+    }
+  });
 });
 
 describe('ESP32-DevKitC 用ソケット', () => {

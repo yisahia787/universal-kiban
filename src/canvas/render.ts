@@ -160,14 +160,12 @@ function shapeSvg(shape: BodyShape, footprint: string): string {
       const r = shape.rect;
       return `<rect class="${cls}" ${rectAttrs(r)}${fill}/><rect class="tab" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="0.35"/>`;
     }
-    case 'xh': {
-      const r = shape.rect;
-      const w = shape.wall;
-      // 外形（実寸）と内側の壁。ロック用の切り欠きは手前（下）側
-      return `<rect class="${cls}" ${rectAttrs(r)} rx="0.04"${fill}/>
-        <rect class="xh-inner" x="${f(r.x0 + w)}" y="${f(r.y0 + w)}" width="${f(r.x1 - r.x0 - 2 * w)}" height="${f(r.y1 - r.y0 - 2 * w)}"/>
-        <rect class="xh-slot" x="${f(r.x0 + w * 2)}" y="${f(r.y1 - w)}" width="${f(w * 1.6)}" height="${f(w)}"/>
-        <rect class="xh-slot" x="${f(r.x1 - w * 3.6)}" y="${f(r.y1 - w)}" width="${f(w * 1.6)}" height="${f(w)}"/>`;
+    case 'boxed': {
+      let s = `<rect class="${cls}" ${rectAttrs(shape.rect)} rx="0.04"${fill}/>`;
+      if (shape.inner) s += `<rect class="xh-inner" ${rectAttrs(shape.inner)}/>`;
+      s += shape.slots.map((r) => `<rect class="xh-slot" ${rectAttrs(r)}/>`).join('');
+      if (shape.lock) s += `<rect class="xh-lock" ${rectAttrs(shape.lock)}/>`;
+      return s;
     }
     case 'outline':
       return `<rect class="outline" ${rectAttrs(shape.rect)} rx="0.15"/>`;
