@@ -30,7 +30,8 @@ export type BodyShape =
   /** 放熱板が上（-y） */
   | { type: 'to220'; rect: Rect; fill?: string }
   /** 箱型コネクタ（外形 + 内側の壁） */
-  | { type: 'xh'; rect: Rect; wall: number; fill?: string }
+  /** 箱型コネクタ。inner は壁の内側、slots は壁の切り欠き、lock は抜け止めの壁 */
+  | { type: 'boxed'; rect: Rect; inner?: Rect; slots: Rect[]; lock?: Rect; fill?: string }
   /** 点線の外形（上に載るモジュールなど） */
   | { type: 'outline'; rect: Rect }
   | { type: 'text'; x: number; y: number; text: string; size?: number; fill?: string }

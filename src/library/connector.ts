@@ -1,5 +1,5 @@
 import { box, colorParam, geometry, hex, int, intParam, mm, namesParam, num, pin, pinNames, rowPins, selectParam } from './helpers';
-import type { BodyShape, FootprintDef, FpPin } from './types';
+import type { BodyShape, FootprintDef, FpPin, Rect } from './types';
 
 const CONNECTOR = 'コネクタ';
 
@@ -40,6 +40,9 @@ function headerDef(id: string, name: string, socket: boolean): FootprintDef {
   };
 }
 
+/** 本体の外形と、両端のピンの X（どれもピッチ単位）から、壁の内側・切り欠きなどの形を決める */
+type BoxDetail = (r: Rect, first: number, last: number, count: number) => Omit<Extract<BodyShape, { type: 'boxed' }>, 'type' | 'rect' | 'fill'>;
+
 /** 箱型コネクタ。back / front はピンの中心から本体の端まで（mm） */
 function boxedDef(o: {
   id: string;
@@ -50,6 +53,7 @@ function boxedDef(o: {
   back: number;
   front: number;
   side?: { back: number; front: number };
+  detail: BoxDetail;
   note?: string;
 }): FootprintDef {
   return {
@@ -77,10 +81,44 @@ function boxedDef(o: {
       const rect = { x0: cx - mm(w) / 2, y0: -mm(d.back), x1: cx + mm(w) / 2, y1: mm(d.front) };
       const pins = rowPins(n, pinNames(String(p.pinNames ?? ''), n));
       const fill = hex(p, 'natural');
-      return geometry(pins, d === o ? { type: 'xh', rect, wall: mm(0.8), fill } : { type: 'rect', rect, fill });
+      if (d !== o) return geometry(pins, { type: 'rect', rect, fill });
+      const half = mm(((n - 1) * o.pitchMm) / 2);
+      return geometry(pins, { type: 'boxed', rect, ...o.detail(rect, cx - half, cx + half, n), fill });
     },
   };
 }
+
+// 以下の形は KiCad の公開データ（各社の図面に基づく）の寸法。y はピンの中心が 0 で、負が back 側
+
+/** 切り欠きは、ピンから近い側（2.35mm 側）の壁の両端のピンの正面と、左右の壁にある */
+const xhDetail: BoxDetail = (r, first, last) => {
+  const w = mm(0.65);
+  const end = (x0: number, x1: number): Rect => ({ x0, y0: -mm(1.7), x1, y1: -mm(0.2) });
+  const back = (x: number): Rect => ({ x0: x - mm(0.75), y0: r.y0, x1: x + mm(0.75), y1: r.y0 + w });
+  return {
+    inner: { x0: r.x0 + w, y0: r.y0 + w, x1: r.x1 - w, y1: r.y1 - w },
+    slots: [back(first), back(last), end(r.x0, r.x0 + w), end(r.x1 - w, r.x1)],
+  };
+};
+
+/** ピンから遠い側（2.2mm 側）の壁が大きく開いていて、左右の壁にも切り欠きがある */
+const ehDetail: BoxDetail = (r) => ({
+  inner: { x0: r.x0 + mm(0.4), y0: r.y0 + mm(0.4), x1: r.x1 - mm(0.4), y1: mm(0.8) },
+  slots: [
+    { x0: r.x0, y0: 0, x1: r.x0 + mm(0.4), y1: mm(0.8) },
+    { x0: r.x1 - mm(0.4), y0: 0, x1: r.x1, y1: mm(0.8) },
+    { x0: r.x0 + mm(0.9), y0: mm(0.8), x1: r.x1 - mm(0.9), y1: r.y1 },
+  ],
+});
+
+/** 2.88mm 側に抜け止めの壁があり、反対側にはピンごとに浅い切り欠きがある */
+const kkDetail: BoxDetail = (r, first, last, n) => ({
+  slots: Array.from({ length: n }, (_, i) => {
+    const x = first + ((last - first) * i) / (n - 1);
+    return { x0: x - mm(0.8), y0: r.y0, x1: x + mm(0.8), y1: r.y0 + mm(0.5) };
+  }),
+  lock: { x0: first, y0: mm(1.46), x1: last, y1: r.y1 },
+});
 
 export const CONNECTORS: FootprintDef[] = [
   headerDef('pin-header', 'ピンヘッダ', false),
@@ -115,10 +153,11 @@ export const CONNECTORS: FootprintDef[] = [
     back: 2.35,
     front: 3.4,
     side: { back: 2.3, front: 9.2 },
+    detail: xhDetail,
     note: 'ピッチは 2.5mm です。2.54mm の穴に合わせて置くので、極数が多いと少しきつくなります。',
   }),
-  boxedDef({ id: 'eh', name: 'EH コネクタ', pitchMm: 2.5, extraMm: 5, back: 1.6, front: 2.2, note: 'ピッチは 2.5mm です。2.54mm の穴に合わせて置くので、極数が多いと少しきつくなります。' }),
-  boxedDef({ id: 'kk254', name: '2.54mm コネクタ（KK 254 型）', pitchMm: 2.54, extraMm: 2.54, back: 2.92, front: 2.88 }),
+  boxedDef({ id: 'eh', name: 'EH コネクタ', pitchMm: 2.5, extraMm: 5, back: 1.6, front: 2.2, detail: ehDetail, note: 'ピッチは 2.5mm です。2.54mm の穴に合わせて置くので、極数が多いと少しきつくなります。' }),
+  boxedDef({ id: 'kk254', name: '2.54mm コネクタ（KK 254 型）', pitchMm: 2.54, extraMm: 2.54, back: 2.92, front: 2.88, detail: kkDetail }),
   {
     id: 'dc-jack',
     name: 'DC ジャック（2.1mm）',
