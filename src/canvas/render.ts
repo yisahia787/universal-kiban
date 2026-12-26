@@ -1,4 +1,4 @@
-import { defaultParams, generateFootprint, getFootprint, type BodyShape, type FpGeometry } from '../library/footprints';
+import { completeParams, generateFootprint, getFootprint, type BodyShape, type FpGeometry, type Rect } from '../library/footprints';
 import type { Analysis } from '../logic/analysis';
 import type { Board, Hole, Part, Placement, Project, Side, Wire } from '../model/types';
 import { parseResistance, resistorBands } from '../logic/colorCode';
@@ -65,12 +65,15 @@ export function partTransform(b: Board, pl: Placement, viewSide: Side): string {
   return `translate(${vx} ${pl.y})${mirror} rotate(${pl.rot})`;
 }
 
+const rectAttrs = (r: Rect): string => `x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}"`;
+
 function shapeSvg(shape: BodyShape, footprint: string): string {
+  const fill = 'fill' in shape && shape.fill ? ` style="fill:${esc(shape.fill)}"` : '';
   const cls = `body body-${footprint}`;
   switch (shape.type) {
     case 'rect': {
       const r = shape.rect;
-      let s = `<rect class="${cls}" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" rx="0.08"/>`;
+      let s = `<rect class="${cls}" ${rectAttrs(r)} rx="0.08"${fill}/>`;
       if (shape.notch) {
         const cx = (r.x0 + r.x1) / 2;
         s += `<path class="notch" d="M${f(cx - 0.3)} ${f(r.y0)} A0.3 0.3 0 0 0 ${f(cx + 0.3)} ${f(r.y0)}"/>`;
@@ -79,40 +82,55 @@ function shapeSvg(shape: BodyShape, footprint: string): string {
     }
     case 'axial': {
       const r = shape.rect;
-      let s = `<rect class="${cls}" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" rx="0.3"/>`;
-      if (shape.band) s += `<rect class="band" x="${f(r.x1 - 0.45)}" y="${f(r.y0)}" width="0.22" height="${f(r.y1 - r.y0)}"/>`;
+      const h = r.y1 - r.y0;
+      let s = `<rect class="${cls}" ${rectAttrs(r)} rx="${f(Math.min(0.3, h * 0.35))}"${fill}/>`;
+      if (shape.band) {
+        const w = Math.min(0.3, (r.x1 - r.x0) * 0.13);
+        s += `<rect class="band" x="${f(r.x1 - w * 2)}" y="${f(r.y0)}" width="${f(w)}" height="${f(h)}" style="fill:${esc(shape.band)}"/>`;
+      }
       return s;
     }
     case 'circle': {
-      let s = `<circle class="${cls}" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r)}"/>`;
+      let s = `<circle class="${cls}" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r)}"${fill}/>`;
       if (shape.flat) s += `<line class="flat" x1="${f(shape.cx + shape.r * 0.8)}" y1="${f(-shape.r * 0.6)}" x2="${f(shape.cx + shape.r * 0.8)}" y2="${f(shape.r * 0.6)}"/>`;
       return s;
     }
     case 'to92': {
+      // 円の下側を平らに切った形
       const r = shape.rect;
-      return `<path class="${cls}" d="M${f(r.x0)} ${f(r.y0)} L${f(r.x1)} ${f(r.y0)} L${f(r.x1)} ${f(r.y0 + 0.4)} Q${f((r.x0 + r.x1) / 2)} ${f(r.y1 + 0.5)} ${f(r.x0)} ${f(r.y0 + 0.4)} Z"/>`;
+      const cx = (r.x0 + r.x1) / 2;
+      const rad = -r.y0;
+      const half = Math.sqrt(rad * rad - r.y1 * r.y1);
+      return `<path class="${cls}" d="M${f(cx - half)} ${f(r.y1)} A${f(rad)} ${f(rad)} 0 1 1 ${f(cx + half)} ${f(r.y1)} Z"${fill}/>`;
     }
     case 'to220': {
       const r = shape.rect;
-      return `<rect class="${cls}" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}"/><rect class="tab" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="0.35"/>`;
+      return `<rect class="${cls}" ${rectAttrs(r)}${fill}/><rect class="tab" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="0.35"/>`;
     }
     case 'xh': {
       const r = shape.rect;
       const w = shape.wall;
-      // 外形（実寸）と内側の壁。ロック用の切り欠きはピン中心から 3.4mm 側
-      return `<rect class="${cls}" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" rx="0.04"/>
+      // 外形（実寸）と内側の壁。ロック用の切り欠きは手前（下）側
+      return `<rect class="${cls}" ${rectAttrs(r)} rx="0.04"${fill}/>
         <rect class="xh-inner" x="${f(r.x0 + w)}" y="${f(r.y0 + w)}" width="${f(r.x1 - r.x0 - 2 * w)}" height="${f(r.y1 - r.y0 - 2 * w)}"/>
         <rect class="xh-slot" x="${f(r.x0 + w * 2)}" y="${f(r.y1 - w)}" width="${f(w * 1.6)}" height="${f(w)}"/>
         <rect class="xh-slot" x="${f(r.x1 - w * 3.6)}" y="${f(r.y1 - w)}" width="${f(w * 1.6)}" height="${f(w)}"/>`;
     }
-    case 'outline': {
-      const r = shape.rect;
-      return `<rect class="outline" x="${f(r.x0)}" y="${f(r.y0)}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" rx="0.15"/>`;
-    }
+    case 'outline':
+      return `<rect class="outline" ${rectAttrs(shape.rect)} rx="0.15"/>`;
     case 'button':
-      return `<circle class="btn-ring" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r * 1.18)}"/><circle class="btn" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r)}"/>`;
-    case 'text':
-      return `<text class="fp-text" x="${f(shape.x)}" y="${f(shape.y)}">${esc(shape.text)}</text>`;
+      return `<circle class="btn-ring" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r * 1.18)}"/><circle class="btn" cx="${f(shape.cx)}" cy="${f(shape.cy)}" r="${f(shape.r)}"${fill}/>`;
+    case 'lead':
+      return `<line class="lead${shape.gold ? ' gold' : ''}" x1="${f(shape.from[0])}" y1="${f(shape.from[1])}" x2="${f(shape.to[0])}" y2="${f(shape.to[1])}"/>`;
+    case 'mark': {
+      const r = shape.rect;
+      const rx = shape.round ? Math.min(r.x1 - r.x0, r.y1 - r.y0) / 2 : 0.04;
+      return `<rect class="mark" ${rectAttrs(r)} rx="${f(rx)}"${fill}/>`;
+    }
+    case 'text': {
+      const style = [shape.fill && `fill:${shape.fill}`, shape.size && `font-size:${f(shape.size)}px`].filter(Boolean).join(';');
+      return `<text class="fp-text" x="${f(shape.x)}" y="${f(shape.y)}"${style ? ` style="${esc(style)}"` : ''}>${esc(shape.text)}</text>`;
+    }
     case 'multi':
       return shape.shapes.map((sh) => shapeSvg(sh, footprint)).join('');
   }
@@ -146,13 +164,14 @@ export interface PartRenderOpts {
 /** 部品の描画（本体 + ピン）。ラベルは読みやすいよう反転させずに別に描く */
 export function renderPart(b: Board, part: Part, pl: Placement, geo: FpGeometry, viewSide: Side, o: PartRenderOpts): string {
   const classes = ['part', `fp-${part.footprint}`, `state-${o.state}`];
+  if (getFootprint(part.footprint)?.category === 'マイコンボード' && part.params.mount !== 'direct') classes.push('in-socket');
   if (o.opposite) classes.push('opposite');
   if (o.selected) classes.push('selected');
   if (o.ghost) classes.push('ghost');
   const data = o.opposite || o.ghost || o.icon ? '' : ` data-part="${esc(part.id)}"`;
   let s = `<g class="${classes.join(' ')}"${data}><g transform="${partTransform(b, pl, viewSide)}">`;
   s += shapeSvg(geo.shape, part.footprint);
-  if (part.footprint === 'resistor-axial') s += resistorBandsSvg(geo.shape, part.value);
+  if (part.footprint === 'resistor-axial' && part.params.body !== 'cement') s += resistorBandsSvg(geo.shape, part.value);
   for (const p of geo.pins) {
     s += p.num === '1' || p.num.endsWith('-1')
       ? `<rect class="pin pin1" x="${f(p.x - 0.2)}" y="${f(p.y - 0.2)}" width="0.4" height="0.4"/>`
@@ -188,9 +207,10 @@ export function renderPart(b: Board, part: Part, pl: Placement, geo: FpGeometry,
     let anchor = '';
     // アキシャル部品（抵抗のカラーコードなど）は本体を隠さないよう、ラベルを本体の外に出す
     if (geo.shape.type === 'axial') {
-      if (pl.rot === 0 || pl.rot === 180) vy -= 0.75;
+      const out = (geo.shape.rect.y1 - geo.shape.rect.y0) / 2;
+      if (pl.rot === 0 || pl.rot === 180) vy = cy - out - 0.2;
       else {
-        vx += 0.6;
+        vx += out + 0.2;
         anchor = ' text-anchor="start"';
       }
     }
@@ -293,10 +313,10 @@ export function renderDraft(b: Board, side: Side, points: Hole[], kind: Wire['ki
   return `<g class="draft draft-${kind}"><polyline points="${p}" style="stroke:${esc(color)}"/>${ends}</g>`;
 }
 
-/** 部品棚・手元に並べるイメージ（既定パラメータの部品を部品面から見た図） */
-export function renderFootprintIcon(footprint: string): string {
+/** 部品棚・手元に並べるイメージ（部品面から見た図） */
+export function renderFootprintIcon(footprint: string, given: Part['params'] = {}, value = ''): string {
   const def = getFootprint(footprint);
-  const params = def ? defaultParams(def) : {};
+  const params = def ? completeParams(def, given) : given;
   const geo = generateFootprint(footprint, params);
   const r = geo.bounds;
   const pad = 0.35;
@@ -310,7 +330,7 @@ export function renderFootprintIcon(footprint: string): string {
   const cx = (x0 + x1) / 2;
   const cy = (y0 + y1) / 2;
   const board: Board = { cols: 1, rows: 1, pitchMm: 2.54, marginMm: 0, type: 'single', disabledHoles: [] };
-  const part: Part = { id: '', ref: '', footprint, params, value: '', note: '', placement: null };
+  const part: Part = { id: '', ref: '', footprint, params, value, note: '', placement: null };
   const body = renderPart(board, part, { side: 'top', x: 0, y: 0, rot: 0 }, geo, 'top', {
     opposite: false,
     selected: false,

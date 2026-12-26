@@ -1,6 +1,6 @@
 import { analyze, type Analysis } from '../logic/analysis';
 import { createProject, parseProject } from './project';
-import type { Hole, Project, Rotation, Side, WireKind } from './types';
+import type { HandItem, Hole, Project, Rotation, Side, WireKind } from './types';
 
 export type Tab = 'board' | 'parts' | 'design' | 'check';
 export type Tool = 'select' | 'bare' | 'bridge' | 'insulated' | 'net';
@@ -39,7 +39,7 @@ export interface UiState {
   /** ネット表示の基準となる穴 */
   netHole: Hole | null;
   /** 手元の部品を配置中（クリックするたびに 1 つ置く） */
-  placing: { footprint: string; rot: Rotation; side: Side | null; hole: Hole | null } | null;
+  placing: { item: HandItem; rot: Rotation; side: Side | null; hole: Hole | null } | null;
   draft: { kind: WireKind; side: Side; points: Hole[]; cursor: Hole | null } | null;
   wireColor: string;
   message: { text: string; level: 'info' | 'error' } | null;

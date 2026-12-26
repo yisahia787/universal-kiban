@@ -58,6 +58,8 @@ function solids(shape: BodyShape, pl: Placement): Solid[] {
     case 'outline':
     case 'text':
     case 'button':
+    case 'lead':
+    case 'mark':
       return [];
     case 'circle': {
       const [cx, cy] = localToTop(pl, shape.cx, shape.cy);

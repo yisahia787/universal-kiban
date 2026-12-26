@@ -39,6 +39,14 @@ export interface Placement {
 
 export type ParamValue = number | string;
 
+/** 手元に置いた部品。サイズ・色・値まで決めてあり、置くとこのとおりの部品ができる */
+export interface HandItem {
+  id: string;
+  footprint: string;
+  params: Record<string, ParamValue>;
+  value: string;
+}
+
 export interface Part {
   id: string;
   ref: string;
@@ -46,6 +54,8 @@ export interface Part {
   params: Record<string, ParamValue>;
   value: string;
   note: string;
+  /** どの手元の部品から置いたか（手元に「配置済みの数」を出すため） */
+  handId?: string;
   /** ピン番号ごとにユーザーが付けたピン名（フットプリントの既定名より優先） */
   pinNames?: Record<string, string>;
   /** 旧形式との互換のため null を許すが、現在は常に配置済み */
@@ -79,8 +89,8 @@ export interface Project {
   version: 1;
   meta: ProjectMeta;
   board: Board;
-  /** 手元に置いた部品の種類（フットプリント ID）。個数は持たない */
-  hand: string[];
+  /** 手元に置いた部品。個数は持たない */
+  hand: HandItem[];
   /** 配置した部品。配置するたびに 1 つ作られる */
   parts: Part[];
   wires: Wire[];

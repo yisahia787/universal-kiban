@@ -185,6 +185,7 @@ export class App {
 
   private onKey(e: KeyboardEvent): void {
     const s = this.store;
+    if (document.querySelector('dialog[open]')) return; // ウィンドウを開いている間は、後ろの画面を操作しない
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();

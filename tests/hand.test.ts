@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateFootprint } from '../src/library/footprints';
 import { localToTop, pinsAt, topToLocal } from '../src/logic/geometry';
-import { createProject, makePart, parseProject } from '../src/model/project';
+import { createProject, makeHandItem, makePart, parseProject } from '../src/model/project';
 import type { Placement } from '../src/model/types';
 import { resizedPart } from '../src/ui/actions';
 
@@ -15,13 +15,21 @@ describe('parseProject', () => {
       { id: 'c', ref: 'X1', footprint: 'no-such-part', params: {}, value: '', note: '', placement: null },
     ];
     const p = parseProject(JSON.stringify(old));
-    expect(p.hand).toEqual(['resistor-axial', 'dip']);
+    expect(p.hand.map((h) => h.footprint)).toEqual(['resistor-axial', 'dip']);
+    // 配置済みの数を数えられるように、置いてある部品を手元の部品と結び付ける
+    expect(p.parts[0].handId).toBe(p.hand[1].id);
     expect(p.parts.map((x) => x.ref)).toEqual(['U1']);
+  });
+  it('種類だけを並べた以前の手元は、既定のサイズの部品として読み込む', () => {
+    const p = { ...createProject(), hand: ['led', 'no-such-part', 'led'] };
+    const { hand } = parseProject(JSON.stringify(p));
+    expect(hand).toHaveLength(1);
+    expect(hand[0]).toMatchObject({ footprint: 'led', params: { size: 5, color: 'red' }, value: '' });
   });
   it('hand があればそのまま使う', () => {
     const p = createProject();
-    p.hand = ['led', 'pin-socket'];
-    expect(parseProject(JSON.stringify(p)).hand).toEqual(['led', 'pin-socket']);
+    p.hand = [makeHandItem('led', { color: 'blue', size: 3 }), makeHandItem('led', { color: 'red' }, '電源')];
+    expect(parseProject(JSON.stringify(p)).hand).toEqual(p.hand);
   });
 });
 

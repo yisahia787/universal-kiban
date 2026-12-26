@@ -3,7 +3,7 @@ import { holeKey, inBoard, localToTop, partGeometry, pinsAt, topToLocal, viewX }
 import { makePart } from '../model/project';
 import { checkGroupPlacement, checkPlacement } from '../logic/placement';
 import type { Camera, Store } from '../model/store';
-import type { Hole, Part, Placement, Side } from '../model/types';
+import type { HandItem, Hole, Part, Placement, Side } from '../model/types';
 import { cancel, constrain, netClick, placePart, resizedPart, toggleDisabledHole, wireClick } from '../ui/actions';
 import { keys } from '../ui/keys';
 import { esc, marginP, marginYP, renderBoard, renderContents, renderDraft, renderHandles, renderPart } from './render';
@@ -125,23 +125,23 @@ export class BoardView {
       if (!this.drag) this.store.setUi({ hover: null }, 'view');
     });
     svg.addEventListener('dragover', (e) => {
-      if (this.mode !== 'design' || !dragFootprint || !e.dataTransfer?.types.includes(DND_TYPE)) return;
+      if (this.mode !== 'design' || !dragItem || !e.dataTransfer?.types.includes(DND_TYPE)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
       const hole = this.holeAt(e);
       const pl = this.store.ui.placing;
-      if (!pl || pl.footprint !== dragFootprint || pl.side !== this.side || pl.hole?.[0] !== hole[0] || pl.hole?.[1] !== hole[1]) {
-        this.store.setUi({ placing: { footprint: dragFootprint, rot: pl?.rot ?? 0, side: this.side, hole } }, 'view');
+      if (!pl || pl.item !== dragItem || pl.side !== this.side || pl.hole?.[0] !== hole[0] || pl.hole?.[1] !== hole[1]) {
+        this.store.setUi({ placing: { item: dragItem, rot: pl?.rot ?? 0, side: this.side, hole } }, 'view');
       }
     });
     svg.addEventListener('drop', (e) => {
-      const fp = e.dataTransfer?.getData(DND_TYPE);
-      if (!fp) return;
+      const item = dragItem;
+      if (!item || !e.dataTransfer?.types.includes(DND_TYPE)) return;
       e.preventDefault();
       const hole = this.holeAt(e);
       const rot = this.store.ui.placing?.rot ?? 0;
       this.store.setUi({ placing: null }, 'view');
-      placePart(this.store, fp, { side: this.side, x: hole[0], y: hole[1], rot });
+      placePart(this.store, item, { side: this.side, x: hole[0], y: hole[1], rot });
     });
   }
 
@@ -251,7 +251,7 @@ export class BoardView {
     }
     if (store.ui.placing) {
       const pl = store.ui.placing;
-      placePart(store, pl.footprint, { side: this.side, x: hole[0], y: hole[1], rot: pl.rot });
+      placePart(store, pl.item, { side: this.side, x: hole[0], y: hole[1], rot: pl.rot });
       return;
     }
     const tool = store.ui.tool;
@@ -575,7 +575,7 @@ export class BoardView {
       // 配置中の部品（ゴースト）
       const pl = ui.placing;
       if (pl && pl.side === this.side && pl.hole) {
-        const part = getFootprint(pl.footprint) ? makePart(store.project.parts, pl.footprint) : null;
+        const part = getFootprint(pl.item.footprint) ? makePart(store.project.parts, pl.item.footprint, pl.item.params, pl.item.value) : null;
         if (part) {
           const placement: Placement = { side: this.side, x: pl.hole[0], y: pl.hole[1], rot: pl.rot };
           const r = checkPlacement(store.project, part, placement);
@@ -647,10 +647,10 @@ export class BoardView {
   }
 }
 
-/** HTML5 ドラッグ中の部品 ID（dragover では dataTransfer の中身を読めないため） */
+/** HTML5 ドラッグ中の手元の部品（dragover では dataTransfer の中身を読めないため） */
 export const DND_TYPE = 'application/x-ukb-footprint';
-export let dragFootprint: string | null = null;
-export const setDragFootprint = (id: string | null): void => {
-  dragFootprint = id;
+export let dragItem: HandItem | null = null;
+export const setDragItem = (item: HandItem | null): void => {
+  dragItem = item;
 };
 

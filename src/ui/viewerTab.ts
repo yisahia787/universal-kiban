@@ -1,12 +1,12 @@
 import { BoardView } from '../canvas/boardView';
-import { getFootprint } from '../library/footprints';
 import { holeKey, holeLabel, pinsAt, polylineLength, type PlacedPin } from '../logic/geometry';
 import type { Net } from '../logic/analysis';
 import type { Store } from '../model/store';
 import type { Hole, Part, Side } from '../model/types';
 import { TOOL_LABELS } from './actions';
 import { esc, html } from './dom';
-import { bomGroups, paramSummary } from './partsTab';
+import { itemName, paramSummary } from '../library/summary';
+import { bomGroups } from './partsTab';
 import { showOnDiagram } from './viewMode';
 
 let views: BoardView[] = [];
@@ -49,7 +49,7 @@ function holeInfo(store: Store, hole: Hole): string {
   const rows = pins
     .map((p) => {
       const part = partOf(store, p.partId);
-      return `<p><b>${esc(part?.ref ?? '?')}</b> ${esc(part?.value || (getFootprint(part?.footprint ?? '')?.name ?? ''))}<br>ピン ${esc(p.num)}${p.name ? `「${esc(p.name)}」` : ''}・${sideName(part?.placement?.side ?? 'top')}</p>`;
+      return `<p><b>${esc(part?.ref ?? '?')}</b> ${esc(part ? part.value || itemName(part) : '')}<br>ピン ${esc(p.num)}${p.name ? `「${esc(p.name)}」` : ''}・${sideName(part?.placement?.side ?? 'top')}</p>`;
     })
     .join('');
   return `<h2>穴 ${holeLabel(hole[0], hole[1])}</h2>${rows}${pins.length || net ? netBlock(store, net) : '<p class="muted">何もつながっていません</p>'}`;
@@ -60,7 +60,7 @@ function partInfo(store: Store, part: Part): string {
   const spec = paramSummary(part);
   const pins = part.placement ? pinsAt(part, part.placement) : [];
   return `<h2>${esc(part.ref)}${part.value ? ` <small>${esc(part.value)}</small>` : ''}</h2>
-    <p>${esc(getFootprint(part.footprint)?.name ?? part.footprint)}・${sideName(part.placement?.side ?? 'top')}</p>
+    <p>${esc(itemName(part))}・${sideName(part.placement?.side ?? 'top')}</p>
     ${spec ? `<p class="muted">${esc(spec)}</p>` : ''}${part.note ? `<p>${esc(part.note)}</p>` : ''}
     <table class="pins"><thead><tr><th>ピン</th><th>穴</th><th>つながる先</th></tr></thead><tbody>${pins
       .map((p) => {
@@ -163,7 +163,7 @@ export function renderViewerParts(store: Store, el: HTMLElement): void {
         .map((g, i) => {
           const spec = paramSummary(g[0]);
           const notes = g.map((p) => p.note).filter(Boolean).join(' / ');
-          return `<tr data-group="${i}"><td><button class="chip">${esc(g.map((p) => p.ref).join(' '))}</button></td><td>${esc(getFootprint(g[0].footprint)?.name ?? g[0].footprint)}${spec ? `<br><small class="muted">${esc(spec)}</small>` : ''}${notes ? `<br><small>${esc(notes)}</small>` : ''}</td><td>${esc(g[0].value)}</td><td>${g.length}</td></tr>`;
+          return `<tr data-group="${i}"><td><button class="chip">${esc(g.map((p) => p.ref).join(' '))}</button></td><td>${esc(itemName(g[0]))}${spec ? `<br><small class="muted">${esc(spec)}</small>` : ''}${notes ? `<br><small>${esc(notes)}</small>` : ''}</td><td>${esc(g[0].value)}</td><td>${g.length}</td></tr>`;
         })
         .join('') || '<tr><td colspan="4" class="empty">部品がありません</td></tr>'
     }</tbody></table></section></div>`);

@@ -1,58 +1,11 @@
 import { renderFootprintIcon } from '../canvas/render';
-import { CATEGORIES, FOOTPRINTS, getFootprint, type FootprintDef, type ParamSpec } from '../library/footprints';
+import { CATEGORIES, FOOTPRINTS, type FootprintDef } from '../library/footprints';
+import { itemName, paramSummary, shortSummary } from '../library/summary';
 import type { Store } from '../model/store';
-import type { Part, ParamValue } from '../model/types';
-import { toggleHand } from './actions';
+import type { HandItem, Part } from '../model/types';
+import { removeFromHand } from './actions';
 import { download, esc, html } from './dom';
-
-function paramField(spec: ParamSpec, value: ParamValue): string {
-  const name = `param-${spec.key}`;
-  if (spec.type === 'select') {
-    return `<label>${esc(spec.label)}<select name="${name}">${spec.options
-      .map((o) => `<option value="${esc(String(o.value))}"${String(o.value) === String(value) ? ' selected' : ''}>${esc(o.label)}</option>`)
-      .join('')}</select></label>`;
-  }
-  if (spec.type === 'int') {
-    return `<label>${esc(spec.label)}<input type="number" name="${name}" min="${spec.min}" max="${spec.max}" step="${spec.step ?? 1}" value="${esc(String(value))}"></label>`;
-  }
-  return `<label>${esc(spec.label)}<input type="text" name="${name}" value="${esc(String(value))}"></label>`;
-}
-
-export function paramFields(def: FootprintDef, params: Record<string, ParamValue>): string {
-  return def.params.map((p) => paramField(p, params[p.key] ?? p.default)).join('');
-}
-
-/** フォーム内の param-* 入力からパラメータを読み取る */
-export function readParams(def: FootprintDef, root: HTMLElement): Record<string, ParamValue> {
-  const out: Record<string, ParamValue> = {};
-  for (const spec of def.params) {
-    const el = root.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="param-${spec.key}"]`);
-    if (!el) continue;
-    if (spec.type === 'int') {
-      let v = Math.round(Number(el.value));
-      if (!Number.isFinite(v)) v = spec.default;
-      out[spec.key] = Math.min(spec.max, Math.max(spec.min, v));
-    } else if (spec.type === 'select') {
-      const opt = spec.options.find((o) => String(o.value) === el.value);
-      out[spec.key] = opt ? opt.value : spec.default;
-    } else out[spec.key] = el.value;
-  }
-  return out;
-}
-
-export function paramSummary(part: Part): string {
-  const def = getFootprint(part.footprint);
-  if (!def) return '';
-  return def.params
-    .filter((p) => p.type !== 'text' || part.params[p.key])
-    .map((p) => {
-      const v = part.params[p.key];
-      if (p.type === 'select') return p.options.find((o) => String(o.value) === String(v))?.label ?? String(v);
-      if (p.type === 'int') return `${p.label.replace(/（.*）/, '')} ${v}`;
-      return String(v);
-    })
-    .join(' / ');
-}
+import { openPartDialog } from './partDialog';
 
 type SortKey = 'ref' | 'type';
 let filterText = '';
@@ -87,7 +40,7 @@ export function bomCsv(parts: Part[]): string {
   for (const g of bomGroups(parts)) {
     const p = g[0];
     rows.push(
-      [g.map((x) => x.ref).join(' '), getFootprint(p.footprint)?.name ?? p.footprint, paramSummary(p), p.value, String(g.length), g.map((x) => x.note).filter(Boolean).join(' / ')]
+      [g.map((x) => x.ref).join(' '), itemName(p), paramSummary(p), p.value, String(g.length), g.map((x) => x.note).filter(Boolean).join(' / ')]
         .map(q)
         .join(','),
     );
@@ -95,24 +48,40 @@ export function bomCsv(parts: Part[]): string {
   return '﻿' + rows.join('\r\n') + '\r\n';
 }
 
-/** 部品カード（イメージ＋名前）。棚と手元で共通 */
-export function partCard(def: FootprintDef, opts: { inHand: boolean; count?: number; draggable?: boolean; active?: boolean }): string {
-  const title = opts.inHand ? 'クリックで棚に戻す' : 'クリックで手元に置く';
-  return `<button type="button" class="part-card${opts.inHand ? ' in-hand' : ''}${opts.active ? ' active' : ''}" data-fp="${def.id}" title="${title}"${opts.draggable ? ' draggable="true"' : ''}>
+/** 棚のカード。押すとサイズや色を選ぶウィンドウが開く */
+function shelfCard(def: FootprintDef, inHand: number): string {
+  return `<button type="button" class="part-card" data-fp="${def.id}" title="クリックでサイズや色を選んで手元に置く">
     ${renderFootprintIcon(def.id)}
     <span class="name">${esc(def.name)}</span>
-    ${opts.count ? `<span class="count" title="配置済みの数">${opts.count}</span>` : ''}
+    ${inHand ? `<span class="in-hand-mark">手元に ${inHand}</span>` : ''}
   </button>`;
+}
+
+/** 手元のカード。設計画面の左パネルでも使う */
+export function handCard(item: HandItem, opts: { title: string; count: number; draggable?: boolean; active?: boolean }): string {
+  const spec = shortSummary(item);
+  return `<div class="hand-card"><button type="button" class="part-card in-hand${opts.active ? ' active' : ''}" data-hand="${esc(item.id)}" title="${esc(opts.title)}"${opts.draggable ? ' draggable="true"' : ''}>
+    ${renderFootprintIcon(item.footprint, item.params, item.value)}
+    <span class="name">${esc(itemName(item))}${item.value ? ` <b>${esc(item.value)}</b>` : ''}</span>
+    ${spec ? `<span class="spec">${esc(spec)}</span>` : ''}
+    ${opts.count ? `<span class="count" title="配置済みの数">${opts.count}</span>` : ''}
+  </button><button type="button" class="card-edit" data-edit="${esc(item.id)}" title="サイズや色を変える" aria-label="${esc(itemName(item))} の設定">⚙</button></div>`;
+}
+
+/** 手元の部品ごとの、配置済みの数 */
+export function placedCounts(parts: Part[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const p of parts) if (p.handId) counts.set(p.handId, (counts.get(p.handId) ?? 0) + 1);
+  return counts;
 }
 
 let category = CATEGORIES[0];
 
 export function renderPartsTab(store: Store, el: HTMLElement): void {
   el.innerHTML = '';
-  const hand = store.project.hand.map((id) => getFootprint(id)).filter((d): d is FootprintDef => !!d);
-  const counts = new Map<string, number>();
-  for (const p of store.project.parts) counts.set(p.footprint, (counts.get(p.footprint) ?? 0) + 1);
-  const shelf = FOOTPRINTS.filter((f) => (category === 'all' || f.category === category) && !store.project.hand.includes(f.id));
+  const hand = store.project.hand;
+  const counts = placedCounts(store.project.parts);
+  const shelf = FOOTPRINTS.filter((f) => category === 'all' || f.category === category);
   const wrap = html(`<div class="parts-tab">
     <div class="shelf-row">
       <section class="card shelf">
@@ -122,13 +91,13 @@ export function renderPartsTab(store: Store, el: HTMLElement): void {
             <option value="all"${category === 'all' ? ' selected' : ''}>すべて</option>
           </select>
         </div>
-        <p class="muted">使いそうな部品をクリックすると手元に置きます。</p>
-        <div class="cards">${shelf.map((d) => partCard(d, { inHand: false })).join('') || '<p class="empty">このカテゴリの部品はすべて手元にあります</p>'}</div>
+        <p class="muted">使いそうな部品をクリックし、サイズや色を選んで手元に置きます。同じ種類をサイズ違いでいくつも置けます。</p>
+        <div class="cards">${shelf.map((d) => shelfCard(d, hand.filter((h) => h.footprint === d.id).length)).join('')}</div>
       </section>
       <section class="card hand">
         <div class="row-between"><h2>手元（${hand.length} 種類）</h2></div>
-        <p class="muted">手元の部品は設計画面の左に並び、何個でも配置できます。クリックすると棚に戻します。</p>
-        <div class="cards">${hand.map((d) => partCard(d, { inHand: true, count: counts.get(d.id) })).join('') || '<p class="empty">まだありません。左の棚から選んでください</p>'}</div>
+        <p class="muted">手元の部品は設計画面の左に並び、何個でも配置できます。クリックすると棚に戻し、⚙ でサイズや色を変えられます。</p>
+        <div class="cards">${hand.map((h) => handCard(h, { title: 'クリックで棚に戻す', count: counts.get(h.id) ?? 0 })).join('') || '<p class="empty">まだありません。左の棚から選んでください</p>'}</div>
       </section>
     </div>
     <section class="card">
@@ -144,8 +113,11 @@ export function renderPartsTab(store: Store, el: HTMLElement): void {
   </div>`);
   wrap.querySelectorAll('.cards').forEach((c) =>
     c.addEventListener('click', (e) => {
-      const card = (e.target as HTMLElement).closest<HTMLElement>('.part-card');
-      if (card?.dataset.fp) toggleHand(store, card.dataset.fp);
+      const btn = (e.target as HTMLElement).closest<HTMLElement>('button');
+      const edit = store.project.hand.find((h) => h.id === btn?.dataset.edit);
+      if (edit) openPartDialog(store, edit.footprint, edit);
+      else if (btn?.dataset.fp) openPartDialog(store, btn.dataset.fp);
+      else if (btn?.dataset.hand) removeFromHand(store, btn.dataset.hand);
     }),
   );
   wrap.querySelector<HTMLSelectElement>('.category')!.addEventListener('change', (e) => {
@@ -158,14 +130,14 @@ export function renderPartsTab(store: Store, el: HTMLElement): void {
   const f = filterText.trim().toLowerCase();
   const parts = sortedParts(store.project.parts, sortKey).filter((p) => {
     if (!f) return true;
-    const name = getFootprint(p.footprint)?.name ?? '';
+    const name = itemName(p);
     return [p.ref, p.value, p.note, name].some((s) => s.toLowerCase().includes(f));
   });
   for (const p of parts) {
     const dup = (refs.get(p.ref) ?? 0) > 1;
     const tr = html<HTMLTableRowElement>(`<table><tbody><tr data-id="${esc(p.id)}">
       <td><input class="ref${dup ? ' invalid' : ''}" value="${esc(p.ref)}" title="${dup ? 'Ref が重複しています' : ''}"></td>
-      <td>${esc(getFootprint(p.footprint)?.name ?? p.footprint)}</td>
+      <td>${esc(itemName(p))}</td>
       <td class="muted">${esc(paramSummary(p))}</td>
       <td><input class="value" value="${esc(p.value)}"></td>
       <td><input class="note" value="${esc(p.note)}"></td>

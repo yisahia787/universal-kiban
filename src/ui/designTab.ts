@@ -1,5 +1,5 @@
-import { BoardView, DND_TYPE, setDragFootprint } from '../canvas/boardView';
-import { getFootprint, type FootprintDef } from '../library/footprints';
+import { BoardView, DND_TYPE, setDragItem } from '../canvas/boardView';
+import { completeParams, getFootprint } from '../library/footprints';
 import { BAND_COLORS, COLOR_NAMES, GOLD, SILVER, parseResistance, resistorBands } from '../logic/colorCode';
 import { holeKey, holeLabel, partGeometry, pinsAt, polylineLength } from '../logic/geometry';
 import { checkPlacement } from '../logic/placement';
@@ -7,7 +7,10 @@ import type { Layers, Store, Tool } from '../model/store';
 import type { Part, Rotation, Side } from '../model/types';
 import { deleteSelection, flipSelection, rotateSelection, setTool, startPlacing, TOOL_LABELS } from './actions';
 import { esc, html } from './dom';
-import { paramFields, partCard, placementLabel, readParams, sortedParts } from './partsTab';
+import { itemName } from '../library/summary';
+import { openPartDialog } from './partDialog';
+import { changedKey, paramFields, readParams } from './partForm';
+import { handCard, placedCounts, placementLabel, sortedParts } from './partsTab';
 
 let views: BoardView[] = [];
 let viewsKey = '';
@@ -124,20 +127,18 @@ export function toggleOverlaySide(store: Store): void {
 
 function leftPanel(store: Store): HTMLElement {
   const placed = sortedParts(store.project.parts.filter((p) => p.placement));
-  const counts = new Map<string, number>();
-  for (const p of placed) counts.set(p.footprint, (counts.get(p.footprint) ?? 0) + 1);
-  const hand = store.project.hand.map((id) => getFootprint(id)).filter((d): d is FootprintDef => !!d);
+  const counts = placedCounts(placed);
+  const hand = store.project.hand;
   const item = (p: Part) => {
-    const fp = getFootprint(p.footprint);
     const sel = store.ui.selParts.includes(p.id);
     return `<li class="part-item${sel ? ' selected' : ''}" data-id="${esc(p.id)}" title="クリックで選択">
-      <span class="ref">${esc(p.ref)}</span><span class="val">${esc(p.value || fp?.name || '')}</span>${placementLabel(p)}</li>`;
+      <span class="ref">${esc(p.ref)}</span><span class="val">${esc(p.value || itemName(p))}</span>${placementLabel(p)}</li>`;
   };
   const panel = html(`<aside class="panel left">
     <div class="row-between"><h3>手元の部品</h3><button class="small goto-shelf" title="② 部品リストで手元の部品を選びます">部品棚</button></div>
     <p class="muted hint">クリック→穴をクリックで配置（続けて置けます）。ビューへドラッグしても置けます。</p>
     <div class="cards compact">${
-      hand.map((d) => partCard(d, { inHand: true, count: counts.get(d.id), draggable: true, active: store.ui.placing?.footprint === d.id })).join('') ||
+      hand.map((h) => handCard(h, { title: 'クリックしてから穴をクリックで配置', count: counts.get(h.id) ?? 0, draggable: true, active: store.ui.placing?.item.id === h.id })).join('') ||
       '<p class="empty">手元に部品がありません。「部品棚」から選んでください</p>'
     }</div>
     <h3>配置済み（${placed.length}）</h3>
@@ -146,12 +147,14 @@ function leftPanel(store: Store): HTMLElement {
   panel.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     if (t.closest('.goto-shelf')) return store.setUi({ tab: 'parts', placing: null, draft: null });
-    const card = t.closest<HTMLElement>('.part-card');
-    if (card?.dataset.fp) {
-      if (store.ui.placing?.footprint === card.dataset.fp) {
+    const btn = t.closest<HTMLElement>('button');
+    const item = store.project.hand.find((h) => h.id === (btn?.dataset.hand ?? btn?.dataset.edit));
+    if (item && btn?.dataset.edit) return openPartDialog(store, item.footprint, item);
+    if (item) {
+      if (store.ui.placing?.item.id === item.id) {
         store.setUi({ placing: null });
         store.setMessage('');
-      } else startPlacing(store, card.dataset.fp);
+      } else startPlacing(store, item);
       return;
     }
     const li = t.closest<HTMLLIElement>('.part-item');
@@ -163,13 +166,14 @@ function leftPanel(store: Store): HTMLElement {
   });
   panel.addEventListener('dragstart', (e) => {
     const card = (e.target as HTMLElement).closest<HTMLElement>('.part-card');
-    if (!card?.dataset.fp || !e.dataTransfer) return;
-    e.dataTransfer.setData(DND_TYPE, card.dataset.fp);
+    const item = store.project.hand.find((h) => h.id === card?.dataset.hand);
+    if (!item || !e.dataTransfer) return;
+    e.dataTransfer.setData(DND_TYPE, item.id);
     e.dataTransfer.effectAllowed = 'copy';
-    setDragFootprint(card.dataset.fp);
+    setDragItem(item);
   });
   panel.addEventListener('dragend', () => {
-    setDragFootprint(null);
+    setDragItem(null);
     if (store.ui.placing) store.setUi({ placing: null });
   });
   return panel;
@@ -196,7 +200,7 @@ function partProps(store: Store, part: Part): string {
     })
     .join('');
   return `<section class="props part-props" data-id="${esc(part.id)}">
-    <h3>${esc(part.ref)} <small>${esc(fp?.name ?? part.footprint)}</small></h3>
+    <h3>${esc(part.ref)} <small>${esc(itemName(part))}</small></h3>
     <label>Ref<input name="ref" value="${esc(part.ref)}"></label>
     <label>値<input name="value" value="${esc(part.value)}"${part.footprint === 'resistor-axial' ? ' placeholder="例: 10k, 4.7k, 330, 4k7"' : ''}></label>
     ${part.footprint === 'resistor-axial' ? `<p class="muted">${colorCodeText(part.value)}</p>` : ''}
@@ -321,7 +325,7 @@ function onPartPropChange(store: Store, sec: HTMLElement, t: HTMLInputElement): 
     return;
   }
   const fp = getFootprint(part.footprint);
-  const params = fp ? { ...part.params, ...readParams(fp, sec) } : part.params;
+  const params = fp ? completeParams(fp, { ...part.params, ...readParams(fp, sec) }, changedKey(t.name)) : part.params;
   const side = (sec.querySelector<HTMLSelectElement>('[name=side]')!.value as Side) ?? part.placement!.side;
   const rot = Number(sec.querySelector<HTMLSelectElement>('[name=rot]')!.value) as Rotation;
   const next: Part = { ...part, params, placement: { ...part.placement!, side, rot } };
