@@ -1,6 +1,6 @@
 import { completeParams, getFootprint } from '../library/footprints';
 import { boardFromPreset, getPreset, PRESETS } from '../library/presets';
-import type { Board, HandItem, Part, Project, Wire } from './types';
+import type { Board, HandItem, Insulation, Part, Project, Wire } from './types';
 
 export function newId(prefix: string): string {
   return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -20,6 +20,7 @@ export function createProject(name = '新しいプロジェクト'): Project {
     hand: [],
     parts: [],
     wires: [],
+    insulation: [],
     nets: [],
   };
 }
@@ -99,6 +100,9 @@ export function parseProject(text: string): Project {
     // 旧形式の未配置部品は手元に移したので捨てる
     parts: allParts.filter((p) => p.placement).map((p) => (migrated ? { ...p, handId: hand.find((h) => h.footprint === p.footprint)?.id } : p)),
     wires: Array.isArray(raw.wires) ? raw.wires : [],
+    insulation: Array.isArray(raw.insulation)
+      ? raw.insulation.filter((i: Partial<Insulation> | null) => (i?.side === 'top' || i?.side === 'bottom') && Number.isInteger(i.x) && Number.isInteger(i.y))
+      : [],
     nets: Array.isArray(raw.nets) ? raw.nets : [],
   };
 }

@@ -6,6 +6,9 @@ import { checkPlacement } from '../logic/placement';
 import type { Layers, Store, Tool } from '../model/store';
 import type { Part, Rotation, Side } from '../model/types';
 import { deleteSelection, flipSelection, rotateSelection, setTool, startPlacing, TOOL_LABELS } from './actions';
+import { isHole } from '../logic/boardLayout';
+import { conductingHoles } from '../logic/conduction';
+import { pathText } from '../logic/shortPath';
 import { esc, html } from './dom';
 import { itemName } from '../library/summary';
 import { openPartDialog } from './partDialog';
@@ -16,7 +19,7 @@ let views: BoardView[] = [];
 let viewsKey = '';
 let shell: HTMLElement | null = null;
 
-const TOOL_KEYS: Record<Tool, string> = { select: 'V', bare: 'W', bridge: 'B', insulated: 'J', net: 'N' };
+const TOOL_KEYS: Record<Tool, string> = { select: 'V', bare: 'W', bridge: 'B', insulated: 'J', insulate: 'I', net: 'N' };
 const LAYER_LABELS: [keyof Layers, string][] = [
   ['topParts', '部品面の部品'],
   ['topWires', '部品面の配線'],
@@ -225,12 +228,15 @@ function rightPanel(store: Store): HTMLElement {
     const w = selWires[0];
     const kindName = { bare: 'すずめっき線', bridge: 'はんだブリッジ', insulated: '被覆線' }[w.kind];
     const conducting = a.wireHoles.get(w.id) ?? [];
+    const over = conductingHoles(w, store.project.board.type, store.project.board);
+    const skipped = over.filter(([x, y]) => !conducting.some((h) => h[0] === x && h[1] === y) && isHole(store.project.board, x, y));
     body += `<section class="props wire-props" data-id="${esc(w.id)}">
       <h3>${kindName} <small>${w.side === 'top' ? '部品面' : 'はんだ面'}</small></h3>
       <label>色<input type="color" name="color" value="${esc(w.color)}"></label>
       <p>経路: ${w.points.map(([x, y]) => holeLabel(x, y)).join(' → ')}</p>
       <p>長さ: 約 ${(polylineLength(w.points) * pitch).toFixed(1)} mm</p>
       <p class="muted">導通する穴: ${conducting.map(([x, y]) => holeLabel(x, y)).join(', ') || 'なし'}</p>
+      ${skipped.length ? `<p class="muted">絶縁して通り過ぎる穴: ${skipped.map(([x, y]) => holeLabel(x, y)).join(', ')}</p>` : ''}
       <p class="muted">端点・折れ点はドラッグで動かせます</p>
       <div class="buttons"><button class="small danger del-wire">削除（Delete）</button></div>
     </section>`;
@@ -242,6 +248,7 @@ function rightPanel(store: Store): HTMLElement {
       <li>左の手元の部品をクリックして穴をクリック（またはビューへドラッグ）して配置</li>
       <li>部品面ビューに置くと部品面、はんだ面ビューに置くとはんだ面に配置されます</li>
       <li>配線ツールで始点の穴、終点の穴の順にクリックすると 1 本できます（斜めも可、Shift で水平・垂直）</li>
+      <li>すずめっき線を浮かせて通す穴は、絶縁ツール（I）でその面をクリックすると導通しなくなります</li>
       <li>ホイールでズーム、スペース＋ドラッグ／右ドラッグでスクロール</li>
     </ul></section>`;
   }
@@ -268,7 +275,10 @@ function rightPanel(store: Store): HTMLElement {
   }</section>`;
   const errs = a.issues.filter((i) => i.severity === 'error').length;
   const warns = a.issues.length - errs;
-  body += `<section class="props"><h3>チェック</h3><p><span class="badge error">エラー ${errs}</span> <span class="badge warning">警告 ${warns}</span> <button class="small goto-check">一覧</button></p></section>`;
+  const shorts = a.issues.filter((i) => i.path?.length);
+  body += `<section class="props"><h3>チェック</h3><p><span class="badge error">エラー ${errs}</span> <span class="badge warning">警告 ${warns}</span> <button class="small goto-check">一覧</button></p>${shorts
+    .map((i) => `<div class="short-route"><b>${esc(i.message)}</b><p>経路:<br>${esc(pathText(i.path!)).replaceAll(' ／ ', '<br>')}</p></div>`)
+    .join('')}${shorts.length ? '<p class="muted">経路は図に赤で示しています（点線は反対の面）。線を浮かせて通している穴があれば、絶縁ツール（I）でその面をクリックしてください。</p>' : ''}</section>`;
 
   const panel = html(`<aside class="panel right">${body}</aside>`);
   bindRightPanel(store, panel);

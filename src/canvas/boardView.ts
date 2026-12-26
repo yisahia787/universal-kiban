@@ -5,9 +5,9 @@ import { makePart } from '../model/project';
 import { checkGroupPlacement, checkPlacement } from '../logic/placement';
 import type { Camera, Store } from '../model/store';
 import type { HandItem, Hole, Part, Placement, Side } from '../model/types';
-import { cancel, constrain, netClick, placePart, resizedPart, toggleDisabledHole, wireClick } from '../ui/actions';
+import { cancel, constrain, netClick, placePart, resizedPart, toggleDisabledHole, toggleInsulation, wireClick } from '../ui/actions';
 import { keys } from '../ui/keys';
-import { esc, renderBoard, renderContents, renderDraft, renderHandles, renderPart } from './render';
+import { esc, renderBoard, renderContents, renderDraft, renderHandles, renderPart, renderShortPath } from './render';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 let uidCounter = 0;
@@ -258,6 +258,10 @@ export class BoardView {
     const tool = store.ui.tool;
     if (tool === 'bare' || tool === 'bridge' || tool === 'insulated') {
       wireClick(store, this.side, hole, e.shiftKey);
+      return;
+    }
+    if (tool === 'insulate') {
+      toggleInsulation(store, this.side, hole);
       return;
     }
     if (tool === 'net') {
@@ -543,7 +547,8 @@ export class BoardView {
     if (design) {
       s += renderContents(store.project, a, this.side, layers, { selParts: ui.selParts, selWires: ui.selWires, netWires: net?.wires });
 
-      // 短絡している位置の印
+      // 短絡の経路と、短絡している位置の印
+      for (const i of a.issues) if (i.path) s += renderShortPath(store.project, i.path, this.side);
       for (const p of a.shorts) {
         if (p.side === this.side && (p.side === 'top' ? layers.topWires : layers.bottomWires)) s += `<circle class="short-mark" cx="${viewX(b, this.side, p.x)}" cy="${p.y}" r="0.5"/>`;
       }

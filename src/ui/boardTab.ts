@@ -29,6 +29,7 @@ export function applyBoard(store: Store, next: Partial<Board>): boolean {
     p.board = { ...nb, disabledHoles: nb.disabledHoles.filter(([x, y]) => inBoard(nb, x, y)) };
     for (const part of p.parts) if (partIds.has(part.id)) part.placement = null;
     p.wires = p.wires.filter((w) => !wireIds.has(w.id));
+    p.insulation = p.insulation.filter((i) => isHole(nb, i.x, i.y));
   });
   store.setUi({ camera: null }, 'view');
   return true;

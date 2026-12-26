@@ -500,6 +500,14 @@ h3 small {
   background: var(--wire-color, #d33b3b);
   height: 5px;
 }
+.tool-insulate .swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  background: #f0a63c;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #a8660f;
+}
 .wire-colors {
   gap: 3px !important;
 }
@@ -722,6 +730,7 @@ details.add summary {
 svg.tool-bare,
 svg.tool-bridge,
 svg.tool-insulated,
+svg.tool-insulate,
 svg.tool-net,
 svg.placing {
   cursor: crosshair;
@@ -949,6 +958,47 @@ svg.placing {
 .wire.bad .core {
   stroke: var(--danger) !important;
 }
+.insulation {
+  fill: #f0a63c;
+  fill-opacity: 0.85;
+  stroke: #a8660f;
+  stroke-width: 0.06;
+}
+.insulation.opposite {
+  fill: none;
+  stroke-dasharray: 0.14 0.1;
+}
+.short-path {
+  pointer-events: none;
+}
+.short-path polyline {
+  fill: none;
+  stroke: var(--danger);
+  stroke-width: 0.42;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.45;
+}
+.short-path .there {
+  stroke-width: 0.16;
+  stroke-dasharray: 0.02 0.34;
+  opacity: 0.9;
+}
+.short-path circle {
+  fill: none;
+  stroke: var(--danger);
+  stroke-width: 0.1;
+}
+.short-route {
+  margin: 6px 0;
+  padding: 6px 8px;
+  background: #fde8e8;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.short-route p {
+  margin: 4px 0 0;
+}
 .short-mark {
   fill: rgba(198, 40, 40, 0.15);
   stroke: var(--danger);
@@ -1104,6 +1154,33 @@ svg.placing {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+.check-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.issue .pin-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.pin-tag {
+  padding: 1px 7px;
+  background: #eef1f5;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.pin-tag.terminal {
+  background: #e3ecfb;
+}
+.issue .route {
+  margin-top: 3px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .issue {
   padding: 7px 8px;
@@ -1394,6 +1471,9 @@ svg.view-only .part[data-part] {
   .viewer-mode .check-tab {
     flex-direction: column;
     align-items: stretch;
+  }
+  .viewer-mode .check-main {
+    flex: none;
   }
   .viewer-mode .check-side {
     width: auto;

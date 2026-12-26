@@ -112,6 +112,13 @@ export interface Wire {
   points: Hole[];
 }
 
+/** 穴の片面の絶縁。その面を通り過ぎるすずめっき線（浮かせた線など）は、この穴と導通しない */
+export interface Insulation {
+  side: Side;
+  x: number;
+  y: number;
+}
+
 export interface NamedNet {
   name: string;
   anchor: Hole;
@@ -134,5 +141,6 @@ export interface Project {
   /** 配置した部品。配置するたびに 1 つ作られる */
   parts: Part[];
   wires: Wire[];
+  insulation: Insulation[];
   nets: NamedNet[];
 }

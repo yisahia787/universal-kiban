@@ -1,19 +1,20 @@
 import { isAdjacent, wireUsable } from '../logic/conduction';
 import { getFootprint } from '../library/footprints';
 import { holePos, isHole } from '../logic/boardLayout';
-import { holeKey, inBoard, localToTop, nextRot } from '../logic/geometry';
+import { holeKey, holeLabel, inBoard, localToTop, nextRot } from '../logic/geometry';
 import { checkGroupPlacement, checkPlacement } from '../logic/placement';
 import { eraseOverlap } from '../logic/wireEdit';
 import { itemLabel } from '../library/summary';
 import { DEFAULT_WIRE_COLORS, makePart, newId, sameItem } from '../model/project';
 import type { Store, Tool } from '../model/store';
-import type { HandItem, Hole, Part, Placement, Side, Wire, WireKind } from '../model/types';
+import type { HandItem, Hole, Insulation, Part, Placement, Side, Wire, WireKind } from '../model/types';
 
 export const TOOL_LABELS: Record<Tool, string> = {
   select: '選択・移動',
   bare: 'すずめっき線',
   bridge: 'はんだブリッジ',
   insulated: '被覆線',
+  insulate: '絶縁',
   net: 'ネット表示',
 };
 
@@ -219,6 +220,38 @@ export function netClick(store: Store, hole: Hole): void {
   const has = store.analysis.netOfHole.has(holeKey(hole[0], hole[1]));
   store.setUi({ netHole: has ? hole : null });
   if (!has) store.setMessage('この穴には何も接続されていません');
+}
+
+/** 穴の、クリックした面だけを絶縁する（もう一度クリックすると戻す） */
+export function toggleInsulation(store: Store, side: Side, hole: Hole): void {
+  const { board, insulation, wires } = store.project;
+  const [x, y] = hole;
+  if (!isHole(board, x, y)) {
+    if (inBoard(board, x, y)) store.setMessage('この位置には穴がありません', 'error');
+    return;
+  }
+  const label = `${holeLabel(x, y)} の${side === 'top' ? '部品面' : 'はんだ面'}`;
+  const same = (i: Insulation) => i.side === side && i.x === x && i.y === y;
+  if (insulation.some(same)) {
+    store.update((p) => {
+      p.insulation = p.insulation.filter((i) => !same(i));
+    });
+    store.setMessage(`${label}の絶縁をやめました`);
+    return;
+  }
+  if (side === 'top' && board.type === 'single') {
+    store.setMessage('片面基板の部品面にはランドがなく、通り過ぎる線は導通しないので、絶縁は要りません');
+    return;
+  }
+  store.update((p) => {
+    p.insulation.push({ side, x, y });
+  });
+  const ends = wires.some((w) => w.side === side && w.points.some((p) => p[0] === x && p[1] === y));
+  store.setMessage(
+    ends
+      ? `${label}を絶縁しました。ただし、ここに端がある配線は、はんだ付けするものとして導通したままです`
+      : `${label}を絶縁しました。この面を通り過ぎるすずめっき線は、この穴と導通しません（もう一度クリックで戻す）`,
+  );
 }
 
 export function toggleDisabledHole(store: Store, hole: Hole): void {

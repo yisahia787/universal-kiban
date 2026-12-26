@@ -232,6 +232,9 @@ export class App {
       case 'j':
       case 'J':
         return setTool(s, 'insulated');
+      case 'i':
+      case 'I':
+        return setTool(s, 'insulate');
       case 'n':
       case 'N':
         return setTool(s, 'net');

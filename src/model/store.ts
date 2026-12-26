@@ -3,7 +3,7 @@ import { createProject, parseProject } from './project';
 import type { HandItem, Hole, Project, Rotation, Side, WireKind } from './types';
 
 export type Tab = 'board' | 'parts' | 'design' | 'check';
-export type Tool = 'select' | 'bare' | 'bridge' | 'insulated' | 'net';
+export type Tool = 'select' | 'bare' | 'bridge' | 'insulated' | 'insulate' | 'net';
 export type Layout = 'lr' | 'tb' | 'overlay';
 
 export interface Camera {
