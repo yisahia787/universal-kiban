@@ -77,6 +77,8 @@ export function boundsAt(pl: Placement, r: Rect): Rect {
   return { x0: Math.min(a[0], b[0]), y0: Math.min(a[1], b[1]), x1: Math.max(a[0], b[0]), y1: Math.max(a[1], b[1]) };
 }
 
+export const shiftRect = (r: Rect, s: { dx: number; dy: number }): Rect => (s.dx || s.dy ? { x0: r.x0 + s.dx, y0: r.y0 + s.dy, x1: r.x1 + s.dx, y1: r.y1 + s.dy } : r);
+
 export function rectsOverlap(a: Rect, b: Rect): boolean {
   const eps = 1e-6;
   return a.x0 < b.x1 - eps && b.x0 < a.x1 - eps && a.y0 < b.y1 - eps && b.y0 < a.y1 - eps;

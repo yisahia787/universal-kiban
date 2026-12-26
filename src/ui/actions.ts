@@ -1,5 +1,6 @@
 import { isAdjacent, wireUsable } from '../logic/conduction';
 import { getFootprint } from '../library/footprints';
+import { holePos, isHole } from '../logic/boardLayout';
 import { holeKey, inBoard, localToTop, nextRot } from '../logic/geometry';
 import { checkGroupPlacement, checkPlacement } from '../logic/placement';
 import { eraseOverlap } from '../logic/wireEdit';
@@ -178,6 +179,10 @@ export function wireClick(store: Store, side: Side, hole: Hole, orthogonal: bool
   if (!kind) return;
   const b = store.project.board;
   if (!inBoard(b, hole[0], hole[1])) return;
+  if (!isHole(b, hole[0], hole[1])) {
+    store.setMessage('この位置には穴がありません', 'error');
+    return;
+  }
   const usable = wireUsable({ kind, side }, b.type);
   if (usable) {
     store.setMessage(usable, 'error');
@@ -195,13 +200,18 @@ export function wireClick(store: Store, side: Side, hole: Hole, orthogonal: bool
   }
   const last = d.points[d.points.length - 1];
   if (kind === 'bridge') {
-    if (isAdjacent(last, hole)) addWire(store, kind, side, [last, hole]);
+    const [p, q] = [holePos(b, ...last), holePos(b, ...hole)];
+    if (isAdjacent(last, hole) && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1.3) addWire(store, kind, side, [last, hole]);
     else store.setUi({ draft: { ...d, points: [hole], cursor: hole } }, 'view');
     return;
   }
   const end = constrain(last, hole, orthogonal);
   if (end[0] === last[0] && end[1] === last[1]) return;
   if (!inBoard(b, end[0], end[1])) return;
+  if (!isHole(b, end[0], end[1])) {
+    store.setMessage('この位置には穴がありません', 'error');
+    return;
+  }
   addWire(store, kind, side, [last, end]);
 }
 

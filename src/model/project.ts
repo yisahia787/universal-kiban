@@ -1,5 +1,5 @@
 import { completeParams, getFootprint } from '../library/footprints';
-import { getPreset, holesBlockedByMounting, PRESETS } from '../library/presets';
+import { boardFromPreset, getPreset, PRESETS } from '../library/presets';
 import type { Board, HandItem, Part, Project, Wire } from './types';
 
 export function newId(prefix: string): string {
@@ -7,9 +7,7 @@ export function newId(prefix: string): string {
 }
 
 export function defaultBoard(): Board {
-  const p = PRESETS[0];
-  const b = { cols: p.cols, rows: p.rows, pitchMm: 2.54, marginMm: p.marginMm, marginYMm: p.marginYMm };
-  return { preset: p.id, ...b, type: p.type, mountingHoles: p.mountingHoles, disabledHoles: holesBlockedByMounting(b, p.mountingHoles) };
+  return boardFromPreset(PRESETS[0]);
 }
 
 export function createProject(name = '新しいプロジェクト'): Project {
@@ -88,7 +86,7 @@ export function parseProject(text: string): Project {
   if (!raw || raw.format !== 'universal-kiban') throw new Error('universal-kiban のプロジェクトファイルではありません');
   if (raw.version !== 1) throw new Error(`未対応のファイル形式バージョンです: ${raw.version}`);
   const base = createProject();
-  const board: Board = { ...base.board, ...(raw.board ?? {}) };
+  const board: Board = raw.board ? { ...base.board, widthMm: undefined, heightMm: undefined, ...raw.board } : base.board;
   if (board.preset && !getPreset(board.preset)) delete board.preset;
   const allParts: Part[] = Array.isArray(raw.parts) ? raw.parts : [];
   // 手元: 保存されていなければ、部品に使われている種類から作る（旧形式の互換）

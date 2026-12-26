@@ -1,6 +1,7 @@
 import type { BodyShape, Rect } from '../library/footprints';
-import type { Hole, Part, Placement, Side, Wire } from '../model/types';
-import { boundsAt, localToTop, partGeometry } from './geometry';
+import type { Board, BoardTrack, Hole, Part, Placement, Side, Wire } from '../model/types';
+import { holePos } from './boardLayout';
+import { boundsAt, localToTop, partGeometry, shiftRect } from './geometry';
 
 type Pt = [number, number];
 
@@ -30,15 +31,18 @@ export function segmentContact(a: Pt, b: Pt, c: Pt, d: Pt): Pt | null {
 }
 
 /** 配線を囲む四角 */
-export function wireBounds(w: Wire): Rect {
+export function wireBounds(w: Pick<Wire, 'points'>): Rect {
   const xs = w.points.map((p) => p[0]);
   const ys = w.points.map((p) => p[1]);
   return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
 }
 
+/** 銅箔パターンの経路（穴の実際の位置） */
+export const trackPoints = (b: Board, t: BoardTrack): [number, number][] => t.path ?? t.holes.map(([x, y]) => holePos(b, x, y));
+
 export const boundsTouch = (a: Rect, b: Rect): boolean => a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
 
-export function wireContact(a: Wire, b: Wire): Pt | null {
+export function wireContact(a: Pick<Wire, 'points'>, b: Pick<Wire, 'points'>): Pt | null {
   for (let i = 1; i < a.points.length; i++) {
     for (let j = 1; j < b.points.length; j++) {
       const p = segmentContact(a.points[i - 1], a.points[i], b.points[j - 1], b.points[j]);
@@ -79,9 +83,11 @@ export interface PlacedBody {
   pins: { x: number; y: number }[];
 }
 
-export function placedBody(part: Part, pl: Placement, pins: PlacedBody['pins']): PlacedBody {
+/** pins は穴の実際の位置。shift は格子からずれた穴に挿したときの本体のずれ */
+export function placedBody(part: Part, pl: Placement, pins: PlacedBody['pins'], shift = { dx: 0, dy: 0 }): PlacedBody {
   const geo = partGeometry(part);
-  return { part, side: pl.side, bounds: boundsAt(pl, geo.bounds), solids: solids(geo.shape, pl), pins };
+  const moved = solids(geo.shape, pl).map((s) => ('rect' in s ? { rect: shiftRect(s.rect, shift) } : { ...s, cx: s.cx + shift.dx, cy: s.cy + shift.dy }));
+  return { part, side: pl.side, bounds: shiftRect(boundsAt(pl, geo.bounds), shift), solids: moved, pins };
 }
 
 /** 線分のうち本体の内側にある長さ（ピッチ単位） */

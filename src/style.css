@@ -747,6 +747,23 @@ svg.placing {
 .hole-ring {
   fill: #dddbd5;
 }
+.track {
+  fill: none;
+  stroke: var(--copper);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.track-back {
+  stroke-opacity: 0.42;
+}
+.terminal-label text {
+  fill: #3f4a5a;
+  stroke: var(--board-top);
+  stroke-width: 0.12px;
+  paint-order: stroke;
+  text-anchor: middle;
+  pointer-events: none;
+}
 .mounting-hole {
   fill: #fff;
   stroke: #a9a6a0;

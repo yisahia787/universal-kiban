@@ -1,5 +1,6 @@
 import type { Part, Placement, Project } from '../model/types';
-import { boundsAt, holeKey, holeLabel, inBoard, partGeometry, pinsAt, rectsOverlap } from './geometry';
+import { isHole, partShift } from './boardLayout';
+import { boundsAt, holeKey, holeLabel, inBoard, partGeometry, pinsAt, rectsOverlap, shiftRect } from './geometry';
 
 export interface PlacementResult {
   ok: boolean;
@@ -30,15 +31,23 @@ export function checkPlacement(project: Project, part: Part, pl: Placement, igno
       errors.push(`${lbl} が基板の外にはみ出しています`);
       continue;
     }
+    if (!isHole(b, p.x, p.y)) {
+      errors.push(`${lbl} の位置（${holeLabel(p.x, p.y)}）には穴がありません`);
+      continue;
+    }
     const k = holeKey(p.x, p.y);
     if (disabled.has(k)) errors.push(`${lbl} が使用禁止穴 ${holeLabel(p.x, p.y)} に入っています`);
   }
 
-  const myBounds = boundsAt(pl, geo.bounds);
+  const shift = partShift(b, part, pl, pins);
+  // 抵抗などの曲げられるリードは合わせられるが、それ以外は間隔が合わないと挿さらない
+  if (shift.spread > 0.1 && geo.shape.type !== 'axial') warnings.push(`${part.ref} のピンの間隔が、格子からずれた穴と合いません`);
+  const myBounds = shiftRect(boundsAt(pl, geo.bounds), shift);
   for (const other of project.parts) {
     if (other.id === part.id || ignore.has(other.id) || !other.placement) continue;
     if (other.placement.side !== pl.side) continue;
-    const ob = boundsAt(other.placement, partGeometry(other).bounds);
+    const og = partGeometry(other);
+    const ob = shiftRect(boundsAt(other.placement, og.bounds), partShift(b, other, other.placement));
     if (rectsOverlap(myBounds, ob)) {
       warnings.push(`${part.ref} と ${other.ref} の外形が重なっています`);
       overlaps.push(other.id);

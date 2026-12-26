@@ -1,4 +1,5 @@
 import { getFootprint, resizeRange } from '../library/footprints';
+import { boardRect, holePos, isHole, nearestHole, partShift, terminalAt, viewPos } from '../logic/boardLayout';
 import { holeKey, inBoard, localToTop, partGeometry, pinsAt, topToLocal, viewX } from '../logic/geometry';
 import { makePart } from '../model/project';
 import { checkGroupPlacement, checkPlacement } from '../logic/placement';
@@ -6,7 +7,7 @@ import type { Camera, Store } from '../model/store';
 import type { HandItem, Hole, Part, Placement, Side } from '../model/types';
 import { cancel, constrain, netClick, placePart, resizedPart, toggleDisabledHole, wireClick } from '../ui/actions';
 import { keys } from '../ui/keys';
-import { esc, marginP, marginYP, renderBoard, renderContents, renderDraft, renderHandles, renderPart } from './render';
+import { esc, renderBoard, renderContents, renderDraft, renderHandles, renderPart } from './render';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 let uidCounter = 0;
@@ -86,17 +87,16 @@ export class BoardView {
 
   private holeAt(e: { clientX: number; clientY: number }): Hole {
     const [x, y] = this.toTop(this.viewPoint(e));
-    return [Math.round(x), Math.round(y)];
+    return nearestHole(this.store.project.board, x, y);
   }
 
   fitCamera(): Camera {
     const b = this.store.project.board;
-    const m = marginP(b) + 1.6;
-    const my = marginYP(b) + 1.6;
+    const r = boardRect(b);
     const w = Math.max(this.el.clientWidth, 100);
     const h = Math.max(this.el.clientHeight, 100);
-    const zoom = Math.min(w / (b.cols - 1 + 2 * m), h / (b.rows - 1 + 2 * my + 0.8));
-    return { cx: (b.cols - 1) / 2, cy: (b.rows - 1) / 2 + 0.2, zoom };
+    const zoom = Math.min(w / (r.x1 - r.x0 + 3.2), h / (r.y1 - r.y0 + 4));
+    return { cx: (r.x0 + r.x1) / 2, cy: (r.y0 + r.y1) / 2 + 0.2, zoom };
   }
 
   private camera(): Camera {
@@ -204,7 +204,8 @@ export class BoardView {
     let best = Infinity;
     for (const k of store.analysis.netOfHole.keys()) {
       const h = k.split(',').map(Number) as Hole;
-      const d = Math.hypot(h[0] - x, h[1] - y);
+      const [hx, hy] = holePos(store.project.board, ...h);
+      const d = Math.hypot(hx - x, hy - y);
       if (d < best) [near, best] = [h, d];
     }
     const reach = TAP_REACH / this.camera().zoom;
@@ -213,8 +214,8 @@ export class BoardView {
     else if (partId) store.setUi({ netHole: null, selParts: [partId], selWires: [], message: null });
     else if (near && best <= reach) store.setUi({ netHole: near, selParts: [], selWires: [], message: null });
     else {
-      const hole: Hole = [Math.round(x), Math.round(y)];
-      store.setUi({ netHole: inBoard(store.project.board, ...hole) ? hole : null, selParts: [], selWires: [], message: null });
+      const hole = nearestHole(store.project.board, x, y);
+      store.setUi({ netHole: isHole(store.project.board, ...hole) ? hole : null, selParts: [], selWires: [], message: null });
     }
   }
 
@@ -240,7 +241,7 @@ export class BoardView {
     const b = store.project.board;
 
     if (this.mode === 'board-edit') {
-      if (inBoard(b, hole[0], hole[1])) toggleDisabledHole(store, hole);
+      if (isHole(b, hole[0], hole[1])) toggleDisabledHole(store, hole);
       return;
     }
     // 基板の外をクリックしたら、配線中・配置中の操作を取りやめる
@@ -339,7 +340,9 @@ export class BoardView {
       const pl = d.orig.placement!;
       const count0 = Number(d.orig.params.count) || 1;
       const [min, max] = resizeRange(getFootprint(d.orig.footprint)!);
-      const [lx] = topToLocal(pl, ...this.toTop(this.viewPoint(e)));
+      const [tx, ty] = this.toTop(this.viewPoint(e));
+      const shift0 = partShift(store.project.board, d.orig, pl);
+      const [lx] = topToLocal(pl, tx - shift0.dx, ty - shift0.dy);
       let next: Part;
       if (d.end === 'end') {
         const count = Math.max(min, Math.min(max, Math.round(lx) + 1));
@@ -388,10 +391,10 @@ export class BoardView {
       const p = store.project;
       const moves = p.parts.filter((pp) => d.parts.has(pp.id)).map((part) => ({ part, pl: part.placement! }));
       const r = checkGroupPlacement(p, moves);
-      const wireOut = p.wires.some((w) => d.wires.has(w.id) && w.points.some(([x, y]) => !inBoard(p.board, x, y)));
+      const wireOut = p.wires.some((w) => d.wires.has(w.id) && w.points.some(([x, y]) => !isHole(p.board, x, y)));
       if (!r.ok || wireOut) {
         store.rollback();
-        store.setMessage(`移動できません: ${r.errors[0] ?? '配線が基板の外に出ます'}`, 'error');
+        store.setMessage(`移動できません: ${r.errors[0] ?? '配線の端が穴のない位置に出ます'}`, 'error');
       } else {
         store.commit();
         if (r.warnings.length) store.setMessage(r.warnings[0]);
@@ -409,12 +412,12 @@ export class BoardView {
     } else if (d.type === 'vertex') {
       const w = store.project.wires.find((ww) => ww.id === d.wireId);
       const pts = w?.points ?? [];
-      const out = pts.some(([x, y]) => !inBoard(store.project.board, x, y));
+      const out = pts.some(([x, y]) => !isHole(store.project.board, x, y));
       const badBridge = w?.kind === 'bridge' && !(Math.abs(pts[0][0] - pts[1][0]) + Math.abs(pts[0][1] - pts[1][1]) === 1);
       const dup = pts.some((pt, i) => i > 0 && pt[0] === pts[i - 1][0] && pt[1] === pts[i - 1][1]);
       if (out || badBridge || dup) {
         store.rollback();
-        if (out || badBridge) store.setMessage(out ? '基板の外には置けません' : 'はんだブリッジは隣り合う穴同士だけです', 'error');
+        if (out || badBridge) store.setMessage(out ? '穴のない位置には置けません' : 'はんだブリッジは隣り合う穴同士だけです', 'error');
       } else store.commit();
     } else if (d.type === 'band') {
       this.finishBand(d);
@@ -425,8 +428,9 @@ export class BoardView {
   private maybeEditPin(e: { clientX: number; clientY: number; viewPoint?: [number, number] }): void {
     if (this.mode !== 'design' || this.store.ui.tool !== 'select') return;
     const [tx, ty] = this.toTop(e.viewPoint ?? this.viewPoint(e));
-    const hole: Hole = [Math.round(tx), Math.round(ty)];
-    if (Math.hypot(tx - hole[0], ty - hole[1]) > 0.32) return;
+    const hole = nearestHole(this.store.project.board, tx, ty);
+    const [hx, hy] = holePos(this.store.project.board, ...hole);
+    if (Math.hypot(tx - hx, ty - hy) > 0.32) return;
     // 1 つの穴に複数のピンが入っているときは、この面の部品のピンを優先する
     const pins = this.store.analysis.pinsByHole.get(holeKey(hole[0], hole[1])) ?? [];
     const onThisSide = (id: string) => this.store.project.parts.find((p) => p.id === id)?.placement?.side === this.side;
@@ -449,7 +453,8 @@ export class BoardView {
     const ctm = this.svg.getScreenCTM();
     const rect = this.el.getBoundingClientRect();
     if (ctm) {
-      const pt = new DOMPoint(viewX(b, this.side, hole[0]) + 0.6, hole[1] - 0.6).matrixTransform(ctm);
+      const [hx, hy] = viewPos(b, this.side, ...hole);
+      const pt = new DOMPoint(hx + 0.6, hy - 0.6).matrixTransform(ctm);
       box.style.left = `${Math.min(pt.x - rect.left, rect.width - 190)}px`;
       box.style.top = `${Math.max(4, pt.y - rect.top - 30)}px`;
     }
@@ -555,9 +560,11 @@ export class BoardView {
         if (part && pl && pl.side === this.side && getFootprint(part.footprint)?.resizable) {
           // ハンドルは外形の両端のすぐ外に置く
           const bd = partGeometry(part).bounds;
+          const shift = partShift(b, part, pl);
           const cy = (bd.y0 + bd.y1) / 2;
           for (const [end, lx] of [['start', bd.x0 - 0.25], ['end', bd.x1 + 0.25]] as const) {
-            const [tx, ty] = localToTop(pl, lx, cy);
+            const [gx, gy] = localToTop(pl, lx, cy);
+            const [tx, ty] = [gx + shift.dx, gy + shift.dy];
             const horiz = pl.rot === 0 || pl.rot === 180;
             s += `<rect class="resize-handle${horiz ? ' h' : ' v'}" data-resize="${end}" data-resize-part="${part.id}" x="${viewX(b, this.side, tx) - 0.22}" y="${ty - 0.4}" width="0.44" height="0.8" rx="0.12" transform="rotate(${horiz ? 0 : 90} ${viewX(b, this.side, tx)} ${ty})"/>`;
           }
@@ -568,7 +575,8 @@ export class BoardView {
         s += '<g class="net-holes">';
         for (const k of net.holes) {
           const [x, y] = k.split(',').map(Number);
-          s += `<circle cx="${viewX(b, this.side, x)}" cy="${y}" r="0.42"/>`;
+          const [vx, vy] = viewPos(b, this.side, x, y);
+          s += `<circle cx="${vx}" cy="${vy}" r="0.42"/>`;
         }
         s += '</g>';
       }
@@ -597,21 +605,25 @@ export class BoardView {
     }
 
     // タップした穴の印
-    if (this.mode === 'view' && ui.netHole) s += `<circle class="tapped" cx="${viewX(b, this.side, ui.netHole[0])}" cy="${ui.netHole[1]}" r="0.6"/>`;
+    if (this.mode === 'view' && ui.netHole) {
+      const [vx, vy] = viewPos(b, this.side, ...ui.netHole);
+      s += `<circle class="tapped" cx="${vx}" cy="${vy}" r="0.6"/>`;
+    }
 
     // カーソル位置（両方のビューに表示）
-    if (ui.hover && inBoard(b, ui.hover[0], ui.hover[1])) {
-      const hx = viewX(b, this.side, ui.hover[0]);
-      const hy = ui.hover[1];
+    if (ui.hover && isHole(b, ui.hover[0], ui.hover[1])) {
+      const [hx, hy] = viewPos(b, this.side, ...ui.hover);
       s += `<circle class="hover" cx="${hx}" cy="${hy}" r="0.45"/>`;
       // ピンの情報（どちらの面の部品でも表示する）
       const pins = design && !this.drag ? a.pinsByHole.get(holeKey(ui.hover[0], ui.hover[1])) : undefined;
-      if (pins?.length) {
-        const lines = pins.map((p) => {
+      const terminal = this.drag ? undefined : terminalAt(b, ...ui.hover);
+      if (pins?.length || terminal) {
+        const lines = (pins ?? []).map((p) => {
           const part = store.project.parts.find((pp) => pp.id === p.partId);
           const side = part?.placement?.side === this.side ? '' : '（反対面）';
           return `${part?.ref ?? '?'}.${p.num}${p.name ? ` ${p.name}` : ''}${side}`;
         });
+        if (terminal) lines.unshift(`基板の端子 ${terminal.name}`);
         const fs = 13 / cam.zoom;
         const w = Math.max(...lines.map((l) => [...l].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : 0.6), 0))) * fs + fs;
         const h = lines.length * fs * 1.35 + fs * 0.5;

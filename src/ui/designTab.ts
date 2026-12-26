@@ -196,7 +196,7 @@ function partProps(store: Store, part: Part): string {
   const pinRows = pins
     .map((p) => {
       const net = a.nets.get(a.netOfHole.get(holeKey(p.x, p.y)) ?? '');
-      return `<tr><td>${esc(p.num)}</td><td><input class="pin-name" data-num="${esc(p.num)}" value="${esc(p.name)}" aria-label="ピン ${esc(p.num)} の名前"></td><td>${holeLabel(p.x, p.y)}</td><td>${esc(net?.name ?? '')}</td></tr>`;
+      return `<tr><td>${esc(p.num)}</td><td><input class="pin-name" data-num="${esc(p.num)}" value="${esc(p.name)}" aria-label="ピン ${esc(p.num)} の名前"></td><td>${holeLabel(p.x, p.y)}</td><td>${esc(net?.name ?? net?.terminals.join('/') ?? '')}</td></tr>`;
     })
     .join('');
   return `<section class="props part-props" data-id="${esc(part.id)}">
@@ -258,7 +258,7 @@ function rightPanel(store: Store): HTMLElement {
       .join(', ');
     body += `<section class="props net-props"><h3>ネット ${net.name ? esc(net.name) : '（名前なし）'}</h3>
       <label>名前<input name="netName" value="${esc(net.name ?? '')}" placeholder="例: VCC, GND"></label>
-      <p>ピン: ${pins || 'なし'}</p><p class="muted">穴 ${net.holes.size} 個・配線 ${net.wires.size} 本</p></section>`;
+      <p>ピン: ${pins || 'なし'}</p>${net.terminals.length ? `<p>基板の端子: ${net.terminals.map(esc).join(', ')}</p>` : ''}<p class="muted">穴 ${net.holes.size} 個・配線 ${net.wires.size} 本</p></section>`;
   }
   const named = [...a.nets.values()].filter((n) => n.name);
   body += `<section class="props"><h3>名前付きネット</h3>${

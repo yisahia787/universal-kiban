@@ -38,6 +38,7 @@ function netBlock(store: Store, net: Net | undefined): string {
   if (!net || (net.pins.length < 2 && !net.wires.size)) return '<p class="muted">ほかの部品とはつながっていません</p>';
   return `<h3>つながり${net.name ? `：${esc(net.name)}` : ''}</h3>
     <div class="chips">${net.pins.map((p) => pinChip(store, p)).join('') || '<span class="muted">部品のピンはありません</span>'}</div>
+    ${net.terminals.length ? `<p>基板の端子: ${net.terminals.map(esc).join(', ')}</p>` : ''}
     <p class="muted">配線 ${net.wires.size} 本</p>`;
 }
 
@@ -66,7 +67,7 @@ function partInfo(store: Store, part: Part): string {
       .map((p) => {
         const net = a.nets.get(a.netOfHole.get(holeKey(p.x, p.y)) ?? '');
         const others = (net?.pins ?? []).filter((q) => !(q.partId === part.id && q.num === p.num));
-        return `<tr><td>${esc(p.num)}${p.name ? ` ${esc(p.name)}` : ''}</td><td><button class="chip" data-hole="${p.x},${p.y}">${holeLabel(p.x, p.y)}</button></td><td>${net?.name ? `<b>${esc(net.name)}</b> ` : ''}${esc(others.map((q) => `${partOf(store, q.partId)?.ref ?? '?'}.${q.num}`).join(', ')) || '—'}</td></tr>`;
+        return `<tr><td>${esc(p.num)}${p.name ? ` ${esc(p.name)}` : ''}</td><td><button class="chip" data-hole="${p.x},${p.y}">${holeLabel(p.x, p.y)}</button></td><td>${net?.name ? `<b>${esc(net.name)}</b> ` : ''}${esc([...(net?.terminals ?? []).map((t) => `基板 ${t}`), ...others.map((q) => `${partOf(store, q.partId)?.ref ?? '?'}.${q.num}`)].join(', ')) || '—'}</td></tr>`;
       })
       .join('')}</tbody></table>`;
 }
