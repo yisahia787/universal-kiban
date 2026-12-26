@@ -1,9 +1,10 @@
 import type { Store } from '../model/store';
-import type { Hole } from '../model/types';
 import { holeLabel } from '../logic/geometry';
 import { esc, html } from './dom';
 import { getViews } from './designTab';
 import { createExportCard } from './exportCard';
+import { getViewerViews } from './viewerTab';
+import { showOnDiagram } from './viewMode';
 
 export function renderCheckTab(store: Store, el: HTMLElement): void {
   const issues = [...store.analysis.issues].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1));
@@ -22,7 +23,7 @@ export function renderCheckTab(store: Store, el: HTMLElement): void {
     </section></div>
     <section class="card grow">
       <h2>チェック結果（${issues.length} 件）</h2>
-      <p class="muted">項目をクリックすると設計画面の該当箇所へ移動します。</p>
+      <p class="muted">項目をクリックすると図の該当箇所へ移動します。</p>
       <ul class="issues">${
         issues
           .map(
@@ -40,13 +41,7 @@ export function renderCheckTab(store: Store, el: HTMLElement): void {
     const li = (e.target as HTMLElement).closest<HTMLLIElement>('.issue');
     if (!li) return;
     const issue = issues[Number(li.dataset.idx)];
-    store.setUi({
-      tab: 'design',
-      tool: 'select',
-      selParts: issue.partId ? [issue.partId] : [],
-      selWires: issue.wireIds ?? [],
-    });
-    requestAnimationFrame(() => getViews()[0]?.focusHoles(issue.holes as Hole[]));
+    showOnDiagram(store, { parts: issue.partId ? [issue.partId] : [], wires: issue.wireIds, holes: issue.holes }, () => (store.ui.viewOnly ? getViewerViews() : getViews()));
   });
   wrap.querySelector('.check-side')!.appendChild(createExportCard(store));
   el.appendChild(wrap);
