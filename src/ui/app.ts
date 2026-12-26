@@ -8,6 +8,8 @@ import { renderDesignTab, renderDesignViews, toggleOverlaySide } from './designT
 import { download, esc, html, pickFile, safeName } from './dom';
 import { isTyping } from './keys';
 import { renderPartsTab } from './partsTab';
+import { closeViewer, renderViewerParts, renderViewerTab, renderViewerViews } from './viewerTab';
+import { setViewOnly } from './viewMode';
 
 const TABS: [Tab, string][] = [
   ['board', '① 基板'],
@@ -16,11 +18,18 @@ const TABS: [Tab, string][] = [
   ['check', '④ 確認・出力'],
 ];
 
+const VIEWER_TABS: [Tab, string][] = [
+  ['design', '図'],
+  ['parts', '部品表'],
+  ['check', 'チェック・印刷'],
+];
+
 export class App {
   private header: HTMLElement;
   private main: HTMLElement;
   private status: HTMLElement;
   private renderedTab: Tab | null = null;
+  private renderedViewOnly = false;
   private pending: ChangeKind | null = null;
 
   constructor(
@@ -53,14 +62,22 @@ export class App {
 
   private renderAll(): void {
     this.renderHeader();
-    const tab = this.store.ui.tab;
+    const { tab, viewOnly } = this.store.ui;
+    if (viewOnly !== this.renderedViewOnly) {
+      this.renderedViewOnly = viewOnly;
+      this.renderedTab = null;
+      closeViewer();
+      document.body.classList.toggle('viewer-mode', viewOnly);
+    }
     if (tab !== this.renderedTab) {
       this.main.innerHTML = '';
       this.main.dataset.tab = tab;
       this.store.ui.camera = null;
       this.renderedTab = tab;
     }
-    if (tab === 'board') renderBoardTab(this.store, this.main);
+    if (viewOnly && tab === 'design') renderViewerTab(this.store, this.main);
+    else if (viewOnly && tab === 'parts') renderViewerParts(this.store, this.main);
+    else if (tab === 'board') renderBoardTab(this.store, this.main);
     else if (tab === 'parts') renderPartsTab(this.store, this.main);
     else if (tab === 'design') renderDesignTab(this.store, this.main);
     else renderCheckTab(this.store, this.main);
@@ -68,12 +85,27 @@ export class App {
   }
 
   private renderViewOnly(): void {
-    if (this.store.ui.tab === 'design') renderDesignViews();
+    if (this.store.ui.tab === 'design') (this.store.ui.viewOnly ? renderViewerViews : renderDesignViews)();
     else if (this.store.ui.tab === 'board') renderBoardTabView();
     this.renderStatus();
   }
 
+  private renderViewerHeader(): void {
+    const s = this.store;
+    this.header.innerHTML = `
+      <div class="viewer-title">${esc(s.project.meta.name)}</div>
+      <div class="actions"><button class="open">開く</button><button class="mode" title="編集できる画面に切り替えます">編集モード</button></div>
+      <nav class="tabs">${VIEWER_TABS.map(([t, l]) => `<button data-tab="${t}" class="${s.ui.tab === t ? 'active' : ''}">${l}</button>`).join('')}</nav>`;
+    this.header.querySelector('.tabs')!.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-tab]')?.dataset.tab as Tab | undefined;
+      if (t) s.setUi({ tab: t, message: null });
+    });
+    this.header.querySelector('.open')!.addEventListener('click', () => this.open());
+    this.header.querySelector('.mode')!.addEventListener('click', () => setViewOnly(s, false));
+  }
+
   private renderHeader(): void {
+    if (this.store.ui.viewOnly) return this.renderViewerHeader();
     const s = this.store;
     this.header.innerHTML = `
       <div class="brand">ユニバーサル基板設計</div>
@@ -85,6 +117,8 @@ export class App {
         <span class="sep"></span>
         <button class="undo"${s.canUndo ? '' : ' disabled'} title="元に戻す（Ctrl+Z）">↶ 元に戻す</button>
         <button class="redo"${s.canRedo ? '' : ' disabled'} title="やり直し（Ctrl+Y）">↷ やり直し</button>
+        <span class="sep"></span>
+        <button class="mode" title="編集せずに見るだけの画面に切り替えます（はんだ付けのときなど）">表示専用</button>
       </div>
       <nav class="tabs">${TABS.map(([t, l]) => `<button data-tab="${t}" class="${s.ui.tab === t ? 'active' : ''}">${l}</button>`).join('')}</nav>`;
     this.header.querySelector('.tabs')!.addEventListener('click', (e) => {
@@ -97,6 +131,7 @@ export class App {
         p.meta.name = v;
       });
     });
+    this.header.querySelector('.mode')!.addEventListener('click', () => setViewOnly(s, true));
     this.header.querySelector('.undo')!.addEventListener('click', () => s.undo());
     this.header.querySelector('.redo')!.addEventListener('click', () => s.redo());
     this.header.querySelector('.save')!.addEventListener('click', () => this.save());
@@ -112,6 +147,10 @@ export class App {
   private renderStatus(): void {
     const s = this.store;
     const ui = s.ui;
+    if (ui.viewOnly) {
+      this.status.innerHTML = ui.message ? `<span class="message ${ui.message.level}">${esc(ui.message.text)}</span>` : '';
+      return;
+    }
     const b = s.project.board;
     const a = s.analysis;
     const errs = a.issues.filter((i) => i.severity === 'error').length;
@@ -150,6 +189,13 @@ export class App {
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       this.save();
+      return;
+    }
+    if (s.ui.viewOnly) {
+      // 表示専用モードでは、誤って編集しないよう表示の操作だけを受け付ける
+      if (isTyping(e.target) || mod || e.altKey) return;
+      if (e.key === 'Escape') s.setUi({ netHole: null, selParts: [], selWires: [] });
+      else if (e.key === '0') s.setUi({ camera: null }, 'view');
       return;
     }
     if (isTyping(e.target)) {

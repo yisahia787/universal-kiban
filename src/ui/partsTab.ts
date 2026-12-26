@@ -71,15 +71,20 @@ export function placementLabel(part: Part): string {
   return part.placement.side === 'top' ? '<span class="badge top">部品面</span>' : '<span class="badge bottom">はんだ面</span>';
 }
 
-export function bomCsv(parts: Part[]): string {
+/** 同じ種類・仕様・値の部品をまとめる */
+export function bomGroups(parts: Part[]): Part[][] {
   const groups = new Map<string, Part[]>();
   for (const p of sortedParts(parts)) {
     const k = `${p.footprint}\u0000${JSON.stringify(p.params)}\u0000${p.value}`;
     groups.set(k, [...(groups.get(k) ?? []), p]);
   }
+  return [...groups.values()];
+}
+
+export function bomCsv(parts: Part[]): string {
   const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
   const rows = [['Ref', '種類', '仕様', '値', '数量', 'メモ'].map(q).join(',')];
-  for (const g of groups.values()) {
+  for (const g of bomGroups(parts)) {
     const p = g[0];
     rows.push(
       [g.map((x) => x.ref).join(' '), getFootprint(p.footprint)?.name ?? p.footprint, paramSummary(p), p.value, String(g.length), g.map((x) => x.note).filter(Boolean).join(' / ')]

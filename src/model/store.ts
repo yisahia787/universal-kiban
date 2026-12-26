@@ -25,6 +25,8 @@ export interface Layers {
 }
 
 export interface UiState {
+  /** 表示専用モード（タブレット・スマートフォン、はんだ付け中の閲覧用） */
+  viewOnly: boolean;
   tab: Tab;
   tool: Tool;
   layout: Layout;
@@ -62,6 +64,7 @@ export class Store {
     this.project = project ?? Store.loadAutosave() ?? createProject();
     this.analysis = analyze(this.project);
     this.ui = {
+      viewOnly: false,
       tab: 'design',
       tool: 'select',
       layout: 'lr',

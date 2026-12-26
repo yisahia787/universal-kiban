@@ -11,7 +11,13 @@ import { esc, marginP, marginYP, renderBoard, renderContents, renderDraft, rende
 const SVGNS = 'http://www.w3.org/2000/svg';
 let uidCounter = 0;
 
-export type ViewMode = 'design' | 'board-edit';
+/** design: 編集 / board-edit: 使用禁止穴の指定 / view: 表示専用（スクロール・拡大・タップだけ） */
+export type ViewMode = 'design' | 'board-edit' | 'view';
+
+/** 指がこれ以上動いたら、タップではなくスクロールとみなす（px） */
+const TAP_SLOP = 8;
+/** 指で狙いやすいよう、この距離までの穴をタップしたことにする（px） */
+const TAP_REACH = 18;
 
 type Drag =
   | { type: 'pan'; lastX: number; lastY: number }
@@ -33,6 +39,10 @@ export class BoardView {
   private uid = `v${uidCounter++}`;
   private drag: Drag | null = null;
   private ro: ResizeObserver;
+  /** 表示専用モードで触れている指 */
+  private touches = new Map<number, [number, number]>();
+  private tap: { x: number; y: number; target: Element } | null = null;
+  private lastWidth = 0;
 
   constructor(
     private store: Store,
@@ -43,7 +53,13 @@ export class BoardView {
     this.el.className = 'board-view';
     this.svg = document.createElementNS(SVGNS, 'svg') as SVGSVGElement;
     this.el.appendChild(this.svg);
-    this.ro = new ResizeObserver(() => this.render());
+    this.ro = new ResizeObserver(() => {
+      // 端末を回転したときなどは、全体が見えるように合わせ直す
+      const w = this.el.clientWidth;
+      if (mode === 'view' && this.lastWidth && w && w !== this.lastWidth) store.ui.camera = null;
+      this.lastWidth = w;
+      this.render();
+    });
     this.ro.observe(this.el);
     this.bindEvents();
   }
@@ -98,6 +114,10 @@ export class BoardView {
     const svg = this.svg;
     svg.addEventListener('contextmenu', (e) => e.preventDefault());
     svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    if (this.mode === 'view') {
+      this.bindViewEvents();
+      return;
+    }
     svg.addEventListener('pointerdown', (e) => this.onDown(e));
     svg.addEventListener('pointermove', (e) => this.onMove(e));
     svg.addEventListener('pointerup', (e) => this.onUp(e));
@@ -123,6 +143,79 @@ export class BoardView {
       this.store.setUi({ placing: null }, 'view');
       placePart(this.store, fp, { side: this.side, x: hole[0], y: hole[1], rot });
     });
+  }
+
+  // ---- 表示専用モード（指・マウス共通） ----
+
+  private bindViewEvents(): void {
+    const svg = this.svg;
+    svg.addEventListener('pointerdown', (e) => {
+      svg.setPointerCapture(e.pointerId);
+      this.touches.set(e.pointerId, [e.clientX, e.clientY]);
+      this.tap = this.touches.size === 1 && e.button === 0 ? { x: e.clientX, y: e.clientY, target: e.target as Element } : null;
+    });
+    svg.addEventListener('pointermove', (e) => {
+      const prev = this.touches.get(e.pointerId);
+      if (!prev) {
+        if (e.pointerType === 'mouse') this.store.setUi({ hover: this.holeAt(e) }, 'view');
+        return;
+      }
+      if (this.tap) {
+        if (Math.hypot(e.clientX - this.tap.x, e.clientY - this.tap.y) < TAP_SLOP) return;
+        this.tap = null;
+      }
+      const before = this.pinch();
+      this.touches.set(e.pointerId, [e.clientX, e.clientY]);
+      this.moveCamera(before, this.pinch());
+    });
+    const end = (e: PointerEvent, cancelled: boolean) => {
+      this.touches.delete(e.pointerId);
+      const tap = this.tap;
+      this.tap = null;
+      if (tap && !cancelled) this.onTap(tap);
+    };
+    svg.addEventListener('pointerup', (e) => end(e, false));
+    svg.addEventListener('pointercancel', (e) => end(e, true));
+    svg.addEventListener('pointerleave', () => this.store.setUi({ hover: null }, 'view'));
+  }
+
+  /** 触れている指の中心と、2 本指の間隔 */
+  private pinch(): { x: number; y: number; dist: number } {
+    const [p, q] = [...this.touches.values()];
+    return q ? { x: (p[0] + q[0]) / 2, y: (p[1] + q[1]) / 2, dist: Math.hypot(p[0] - q[0], p[1] - q[1]) } : { x: p[0], y: p[1], dist: 0 };
+  }
+
+  /** from の位置にあった点が to の位置に来るように、スクロール・拡大する */
+  private moveCamera(from: { x: number; y: number; dist: number }, to: { x: number; y: number; dist: number }): void {
+    const cam = this.camera();
+    const zoom = from.dist > 0 && to.dist > 0 ? Math.min(200, Math.max(2, (cam.zoom * to.dist) / from.dist)) : cam.zoom;
+    const r = this.el.getBoundingClientRect();
+    const mid = [r.left + r.width / 2, r.top + r.height / 2];
+    const dx = (from.x - mid[0]) / cam.zoom - (to.x - mid[0]) / zoom;
+    const dy = (from.y - mid[1]) / cam.zoom - (to.y - mid[1]) / zoom;
+    this.setCamera({ zoom, cx: cam.cx + (this.side === 'top' ? dx : -dx), cy: cam.cy + dy });
+  }
+
+  private onTap(tap: { x: number; y: number; target: Element }): void {
+    const store = this.store;
+    const [x, y] = this.toTop(this.viewPoint({ clientX: tap.x, clientY: tap.y }));
+    // 何かがつながっている、いちばん近い穴
+    let near: Hole | null = null;
+    let best = Infinity;
+    for (const k of store.analysis.netOfHole.keys()) {
+      const h = k.split(',').map(Number) as Hole;
+      const d = Math.hypot(h[0] - x, h[1] - y);
+      if (d < best) [near, best] = [h, d];
+    }
+    const reach = TAP_REACH / this.camera().zoom;
+    const partId = tap.target.closest('[data-part]')?.getAttribute('data-part');
+    if (near && best <= 0.45) store.setUi({ netHole: near, selParts: [], selWires: [], message: null });
+    else if (partId) store.setUi({ netHole: null, selParts: [partId], selWires: [], message: null });
+    else if (near && best <= reach) store.setUi({ netHole: near, selParts: [], selWires: [], message: null });
+    else {
+      const hole: Hole = [Math.round(x), Math.round(y)];
+      store.setUi({ netHole: inBoard(store.project.board, ...hole) ? hole : null, selParts: [], selWires: [], message: null });
+    }
   }
 
   private onWheel(e: WheelEvent): void {
@@ -431,10 +524,11 @@ export class BoardView {
     const cam = this.camera();
     const vcx = viewX(b, this.side, cam.cx);
     this.svg.setAttribute('viewBox', `${vcx - w / 2 / cam.zoom} ${cam.cy - h / 2 / cam.zoom} ${w / cam.zoom} ${h / cam.zoom}`);
-    this.svg.setAttribute('class', `side-${this.side} tool-${ui.tool}${ui.placing ? ' placing' : ''}`);
+    this.svg.setAttribute('class', `side-${this.side} ${this.mode === 'view' ? 'view-only' : `tool-${ui.tool}`}${ui.placing ? ' placing' : ''}`);
 
     const layers = ui.layers;
-    const design = this.mode === 'design';
+    const design = this.mode !== 'board-edit';
+    const editing = this.mode === 'design';
 
     const netId = ui.netHole ? a.netOfHole.get(holeKey(ui.netHole[0], ui.netHole[1])) : undefined;
     const net = netId ? a.nets.get(netId) : undefined;
@@ -444,13 +538,18 @@ export class BoardView {
     if (design) {
       s += renderContents(store.project, a, this.side, layers, { selParts: ui.selParts, selWires: ui.selWires, netWires: net?.wires });
 
+      // 短絡している位置の印
+      for (const p of a.shorts) {
+        if (p.side === this.side && (p.side === 'top' ? layers.topWires : layers.bottomWires)) s += `<circle class="short-mark" cx="${viewX(b, this.side, p.x)}" cy="${p.y}" r="0.5"/>`;
+      }
+
       // 選択中の配線の編集ハンドル
-      if (ui.tool === 'select' && ui.selWires.length === 1 && ui.selParts.length === 0) {
+      if (editing && ui.tool === 'select' && ui.selWires.length === 1 && ui.selParts.length === 0) {
         const wire = store.project.wires.find((ww) => ww.id === ui.selWires[0]);
         if (wire && wire.side === this.side) s += renderHandles(b, wire, this.side);
       }
       // ピンヘッダ等の長さ変更ハンドル
-      if (ui.tool === 'select' && ui.selParts.length === 1 && ui.selWires.length === 0) {
+      if (editing && ui.tool === 'select' && ui.selParts.length === 1 && ui.selWires.length === 0) {
         const part = store.project.parts.find((p) => p.id === ui.selParts[0]);
         const pl = part?.placement;
         if (part && pl && pl.side === this.side && getFootprint(part.footprint)?.resizable) {
@@ -496,6 +595,9 @@ export class BoardView {
         s += renderDraft(b, this.side, pts, d.kind, d.kind === 'insulated' ? ui.wireColor : '#4b535d');
       }
     }
+
+    // タップした穴の印
+    if (this.mode === 'view' && ui.netHole) s += `<circle class="tapped" cx="${viewX(b, this.side, ui.netHole[0])}" cy="${ui.netHole[1]}" r="0.6"/>`;
 
     // カーソル位置（両方のビューに表示）
     if (ui.hover && inBoard(b, ui.hover[0], ui.hover[1])) {
