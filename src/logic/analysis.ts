@@ -4,29 +4,11 @@ import { conductingHoles, nearMissHoles, wireUsable, withoutInsulated } from './
 import { boundsTouch, placedBody, runsUnderBody, wireBounds, wireContact, trackPoints, type PlacedBody } from './contact';
 import { holeKey, holeLabel, inBoard, partGeometry, pinsAt, type PlacedPin } from './geometry';
 import { checkPlacement } from './placement';
+import { findConnections, type Connections } from './connections';
 import { findPath, type Link, type PathStep } from './shortPath';
+import { UnionFind } from './unionFind';
 
 const WIRE_NAMES: Record<WireKind, string> = { bare: 'すずめっき線', bridge: 'はんだブリッジ', insulated: '被覆線' };
-
-export class UnionFind {
-  private parent = new Map<string, string>();
-  find(a: string): string {
-    let p = this.parent.get(a);
-    if (p === undefined) {
-      this.parent.set(a, a);
-      return a;
-    }
-    if (p === a) return a;
-    p = this.find(p);
-    this.parent.set(a, p);
-    return p;
-  }
-  union(a: string, b: string): void {
-    const ra = this.find(a);
-    const rb = this.find(b);
-    if (ra !== rb) this.parent.set(ra, rb);
-  }
-}
 
 export interface Net {
   id: string;
@@ -51,6 +33,8 @@ export interface Issue {
   wireIds?: string[];
   /** 短絡のときの、つながっている経路 */
   path?: PathStep[];
+  /** つながっていないもの（C1）。確認画面では別の一覧に出す */
+  open?: boolean;
 }
 
 export interface Analysis {
@@ -62,6 +46,7 @@ export interface Analysis {
   /** 配線 ID → 導通する穴 */
   wireHoles: Map<string, Hole[]>;
   issues: Issue[];
+  connections: Connections;
   /** 配置エラーのある部品 ID */
   badParts: Set<string>;
   warnParts: Set<string>;
@@ -304,22 +289,20 @@ export function analyze(project: Project): Analysis {
     }
   }
 
-  // 未接続ピン（C1）
-  for (const [, pins] of pinsByPart) {
-    for (const p of pins) {
-      const net = nets.get(netOfHole.get(holeKey(p.x, p.y))!);
-      if (!net) continue;
-      if (net.wires.size === 0 && net.pins.length <= 1 && !net.terminals.length) {
-        const part = project.parts.find((pp) => pp.id === p.partId);
-        issues.push({
-          severity: 'warning',
-          message: `${part?.ref ?? '?'}.${p.num}${p.name ? `（${p.name}）` : ''} はどこにも接続されていません`,
-          holes: [[p.x, p.y]],
-          partId: p.partId,
-        });
-      }
-    }
+  // つながっていないピンと、行き止まりの配線（C1）
+  const connections = findConnections(project, nets, pinsByPart, wireHoles);
+  for (const o of connections.open) {
+    const names = [...o.terminals.map((t) => `基板の端子 ${t}`), ...o.pins.map((p) => `${project.parts.find((x) => x.id === p.partId)?.ref ?? '?'}.${p.num}${p.name ? `（${p.name}）` : ''}`)].join('・');
+    const tips = o.holes.map((h) => holeLabel(...h)).join(', ');
+    issues.push({
+      severity: 'warning',
+      message: o.kind === 'pin' ? `${names} はどこにも接続されていません` : names ? `${names} からの配線の先（${tips}）に、何もつながっていません` : `${tips} の配線は、どこにもつながっていません`,
+      holes: o.holes,
+      partId: o.kind === 'pin' ? o.pins[0].partId : undefined,
+      wireIds: o.wireIds,
+      open: true,
+    });
   }
 
-  return { pinsByHole, pinsByPart, netOfHole, nets, wireHoles, issues, badParts, warnParts, badWires, shorts };
+  return { pinsByHole, pinsByPart, netOfHole, nets, wireHoles, issues, connections, badParts, warnParts, badWires, shorts };
 }

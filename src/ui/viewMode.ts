@@ -25,17 +25,18 @@ export function setViewOnly(store: Store, on: boolean): void {
 }
 
 /** 部品・配線を選んで図を開く。表示専用モードで片面だけ見ているときは、その部品がある面に切り替える */
-export function showOnDiagram(store: Store, target: { parts?: string[]; wires?: string[]; holes: Hole[] }, views: () => { focusHoles(h: Hole[]): void }[]): void {
+export function showOnDiagram(store: Store, target: { parts?: string[]; wires?: string[]; holes: Hole[]; net?: Hole }, views: () => { focusHoles(h: Hole[]): void }[]): void {
   const parts = target.parts ?? [];
   const wires = target.wires ?? [];
   const p = store.project;
   const side = p.parts.find((x) => parts.includes(x.id))?.placement?.side ?? p.wires.find((x) => wires.includes(x.id))?.side;
   store.setUi({
     tab: 'design',
-    tool: 'select',
+    tool: target.net ? 'net' : 'select',
     selParts: parts,
     selWires: wires,
     ...(store.ui.viewOnly ? { netHole: null, overlaySide: side ?? store.ui.overlaySide } : {}),
+    ...(target.net ? { netHole: target.net } : {}),
   });
   // 画面を作り直すのは次の描画なので、その後で移動する
   requestAnimationFrame(() => requestAnimationFrame(() => views()[0]?.focusHoles(target.holes)));
