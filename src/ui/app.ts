@@ -5,7 +5,7 @@ import { cancel, deleteSelection, flipSelection, rotateSelection, setTool, TOOL_
 import { renderBoardTab, renderBoardTabView } from './boardTab';
 import { renderCheckTab } from './checkTab';
 import { renderDesignTab, renderDesignViews, toggleOverlaySide } from './designTab';
-import { download, esc, html, pickFile } from './dom';
+import { download, esc, html, pickFile, safeName } from './dom';
 import { isTyping } from './keys';
 import { renderPartsTab } from './partsTab';
 
@@ -128,8 +128,7 @@ export class App {
   }
 
   private save(): void {
-    const name = (this.store.project.meta.name || 'project').replace(/[\\/:*?"<>|]/g, '_');
-    download(`${name}.ukb.json`, JSON.stringify(this.store.project, null, 2));
+    download(`${safeName(this.store.project.meta.name)}.ukb.json`, JSON.stringify(this.store.project, null, 2));
     this.store.setMessage('JSON ファイルとして保存しました');
   }
 
