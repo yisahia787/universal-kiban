@@ -44,7 +44,7 @@ export function renderCheckTab(store: Store, el: HTMLElement): void {
       tab: 'design',
       tool: 'select',
       selParts: issue.partId ? [issue.partId] : [],
-      selWires: issue.wireId ? [issue.wireId] : [],
+      selWires: issue.wireIds ?? [],
     });
     requestAnimationFrame(() => getViews()[0]?.focusHoles(issue.holes as Hole[]));
   });

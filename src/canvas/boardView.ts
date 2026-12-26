@@ -444,6 +444,11 @@ export class BoardView {
     if (design) {
       s += renderContents(store.project, a, this.side, layers, { selParts: ui.selParts, selWires: ui.selWires, netWires: net?.wires });
 
+      // 短絡している位置の印
+      for (const p of a.shorts) {
+        if (p.side === this.side && (p.side === 'top' ? layers.topWires : layers.bottomWires)) s += `<circle class="short-mark" cx="${viewX(b, this.side, p.x)}" cy="${p.y}" r="0.5"/>`;
+      }
+
       // 選択中の配線の編集ハンドル
       if (ui.tool === 'select' && ui.selWires.length === 1 && ui.selParts.length === 0) {
         const wire = store.project.wires.find((ww) => ww.id === ui.selWires[0]);

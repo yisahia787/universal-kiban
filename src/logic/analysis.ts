@@ -1,7 +1,10 @@
-import type { Hole, Project } from '../model/types';
+import type { Hole, Project, Side, WireKind } from '../model/types';
 import { conductingHoles, nearMissHoles, wireUsable } from './conduction';
+import { boundsTouch, placedBody, runsUnderBody, wireBounds, wireContact, type PlacedBody } from './contact';
 import { holeKey, holeLabel, inBoard, partGeometry, pinsAt, type PlacedPin } from './geometry';
 import { checkPlacement } from './placement';
+
+const WIRE_NAMES: Record<WireKind, string> = { bare: 'すずめっき線', bridge: 'はんだブリッジ', insulated: '被覆線' };
 
 export class UnionFind {
   private parent = new Map<string, string>();
@@ -38,7 +41,7 @@ export interface Issue {
   message: string;
   holes: Hole[];
   partId?: string;
-  wireId?: string;
+  wireIds?: string[];
 }
 
 export interface Analysis {
@@ -54,6 +57,8 @@ export interface Analysis {
   badParts: Set<string>;
   warnParts: Set<string>;
   badWires: Set<string>;
+  /** 短絡している位置（部品面から見た座標。穴の間もあるので小数） */
+  shorts: { side: Side; x: number; y: number }[];
 }
 
 export function analyze(project: Project): Analysis {
@@ -65,12 +70,16 @@ export function analyze(project: Project): Analysis {
   const badParts = new Set<string>();
   const warnParts = new Set<string>();
   const badWires = new Set<string>();
+  const shorts: Analysis['shorts'] = [];
+  const bodies: PlacedBody[] = [];
+  const disabled = new Set(b.disabledHoles.map(([x, y]) => holeKey(x, y)));
 
   for (const part of project.parts) {
     if (!part.placement) continue;
     const geo = partGeometry(part);
     const pins = pinsAt(part, part.placement, geo);
     pinsByPart.set(part.id, pins);
+    bodies.push(placedBody(part, part.placement, pins));
     for (const p of pins) {
       const k = holeKey(p.x, p.y);
       uf.find(k);
@@ -98,15 +107,34 @@ export function analyze(project: Project): Analysis {
   for (const w of project.wires) {
     const why = wireUsable(w, b.type);
     if (why) {
-      issues.push({ severity: 'error', message: why, holes: w.points, wireId: w.id });
+      issues.push({ severity: 'error', message: why, holes: w.points, wireIds: [w.id] });
       badWires.add(w.id);
     }
     if (w.points.some(([x, y]) => !inBoard(b, x, y))) {
-      issues.push({ severity: 'error', message: '配線が基板の外にはみ出しています', holes: w.points, wireId: w.id });
+      issues.push({ severity: 'error', message: '配線が基板の外にはみ出しています', holes: w.points, wireIds: [w.id] });
       badWires.add(w.id);
     }
     const hs = conductingHoles(w, b.type).filter(([x, y]) => inBoard(b, x, y));
     wireHoles.set(w.id, hs);
+    const banned = hs.filter(([x, y]) => disabled.has(holeKey(x, y)));
+    if (banned.length) {
+      issues.push({
+        severity: 'error',
+        message: `${WIRE_NAMES[w.kind]}が使用禁止穴 ${banned.map(([x, y]) => holeLabel(x, y)).join(', ')} を使っています`,
+        holes: banned,
+        wireIds: [w.id],
+      });
+      badWires.add(w.id);
+    }
+    const under = bodies.filter((body) => runsUnderBody(w, body)).map((body) => body.part);
+    if (under.length) {
+      issues.push({
+        severity: 'warning',
+        message: `すずめっき線が ${under.map((p) => p.ref).join(', ')} の下を通っています（リードや金属部に触れるおそれがあります）`,
+        holes: w.points,
+        wireIds: [w.id],
+      });
+    }
     for (let i = 0; i < hs.length; i++) {
       uf.find(holeKey(hs[i][0], hs[i][1]));
       if (i > 0) uf.union(holeKey(hs[0][0], hs[0][1]), holeKey(hs[i][0], hs[i][1]));
@@ -117,7 +145,7 @@ export function analyze(project: Project): Analysis {
         severity: 'warning',
         message: `すずめっき線が ${near.map(([x, y]) => holeLabel(x, y)).join(', ')} の近くを通っています（真上ではないため導通しませんが、ランドに触れるおそれがあります）`,
         holes: near,
-        wireId: w.id,
+        wireIds: [w.id],
       });
     }
   }
@@ -138,6 +166,31 @@ export function analyze(project: Project): Analysis {
   };
   for (const [k, pins] of pinsByHole) getNet(k).pins.push(...pins);
   for (const [id, hs] of wireHoles) for (const [x, y] of hs) getNet(holeKey(x, y)).wires.add(id);
+
+  // 裸の配線どうしの短絡（C2）。導通する穴を共有していれば同じネットなので、
+  // 別のネットの配線が触れているなら、意図しない接触とみなせる
+  const naked = project.wires
+    .filter((w) => w.kind !== 'insulated' && wireHoles.get(w.id)!.length > 0)
+    .map((w) => ({ w, net: uf.find(holeKey(...wireHoles.get(w.id)![0])), box: wireBounds(w) }));
+  for (let i = 0; i < naked.length; i++) {
+    for (let j = i + 1; j < naked.length; j++) {
+      const { w: u, net, box } = naked[i];
+      const { w: v } = naked[j];
+      if (u.side !== v.side || net === naked[j].net || !boundsTouch(box, naked[j].box)) continue;
+      const p = wireContact(u, v);
+      if (!p) continue;
+      const near: Hole = [Math.round(p[0]), Math.round(p[1])];
+      const pair = u.kind === v.kind ? `${WIRE_NAMES[u.kind]}どうし` : 'すずめっき線とはんだブリッジ';
+      issues.push({
+        severity: 'error',
+        message: `${u.side === 'top' ? '部品面' : 'はんだ面'}の${pair}が ${holeLabel(...near)} 付近で接触しています（短絡）`,
+        holes: [near],
+        wireIds: [u.id, v.id],
+      });
+      badWires.add(u.id).add(v.id);
+      shorts.push({ side: u.side, x: p[0], y: p[1] });
+    }
+  }
 
   // ネット名の割り当て
   for (const nn of project.nets) {
@@ -171,5 +224,5 @@ export function analyze(project: Project): Analysis {
     }
   }
 
-  return { pinsByHole, pinsByPart, netOfHole, nets, wireHoles, issues, badParts, warnParts, badWires };
+  return { pinsByHole, pinsByPart, netOfHole, nets, wireHoles, issues, badParts, warnParts, badWires, shorts };
 }

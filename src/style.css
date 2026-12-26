@@ -973,6 +973,12 @@ svg.placing {
 .wire.bad .core {
   stroke: var(--danger) !important;
 }
+.short-mark {
+  fill: rgba(198, 40, 40, 0.15);
+  stroke: var(--danger);
+  stroke-width: 0.1;
+  pointer-events: none;
+}
 .wire .solder {
   fill: #c3c9d0;
   stroke: #3d434b;
